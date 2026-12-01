@@ -53,8 +53,10 @@ try {
 }catch(Throwable $e){error_log('Certificaciones: consulta panel ['.$tab.'] '.get_class($e).' codigo '.$e->getCode().': '.$e->getMessage());$error='No se pudo cargar la bandeja.';}
 try {
  if(in_array($tab,['recepcion','supervisor'],true)){
- $a=$conn->query("SELECT a.employee_id,a.roles_json,u.nombre,(SELECT COUNT(*) FROM cert_flujo f JOIN solicitudes_certificaciones s ON s.id=f.solicitud_id WHERE f.analista_id=a.employee_id AND f.etapa='asignada' AND s.estado='pendiente') carga FROM cert_accesos a JOIN cert_identidades i ON i.employee_id=a.employee_id JOIN usuarios u ON u.id=i.usuario_id WHERE a.habilitado=1 AND u.activo=1 ORDER BY u.nombre");
- while($r=$a->fetch_assoc())if(in_array('analista',(array)json_decode($r['roles_json'],true),true))$analistas[]=$r;
+ $cargas=[];
+ $a=$conn->query("SELECT f.analista_id,COUNT(*) carga FROM cert_flujo f JOIN solicitudes_certificaciones s ON s.id=f.solicitud_id WHERE f.etapa='asignada' AND s.estado='pendiente' GROUP BY f.analista_id");
+ while($r=$a->fetch_assoc())$cargas[(int)$r['analista_id']]=(int)$r['carga'];
+ foreach(cert_directory_role($conn,'analista') as $r){$r['carga']=$cargas[(int)$r['employee_id']]??0;$analistas[]=$r;}
  }
 }catch(Throwable $e){error_log('Certificaciones: consulta analistas '.get_class($e).' codigo '.$e->getCode().': '.$e->getMessage());if(!$error)$error='No se pudo cargar el listado de analistas.';}
 include __DIR__.'/../../../header.php';
@@ -75,7 +77,7 @@ include __DIR__.'/../../../header.php';
 <?php if($tab==='recepcion'&&$stage==='pendiente'):?>
 <form method="post"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><button name="accion" value="recibir" class="btn btn-sm btn-primary">Recibir</button></form>
 <?php elseif(($tab==='recepcion'&&$stage==='recibida')||($tab==='supervisor'&&$stage==='asignada')):?>
-<details><summary class="small text-primary">Gestionar asignación</summary><form method="post" class="d-grid gap-1 mt-1"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><select name="destino" class="form-select form-select-sm" required><option value="">Analista</option><?php foreach($analistas as $a):?><option value="<?=(int)$a['employee_id']?>"><?=cp_e($a['nombre'])?> (<?=(int)$a['carga']?>)</option><?php endforeach;?></select><input name="nota" class="form-control form-control-sm" maxlength="1000" placeholder="Observación" <?=$tab==='supervisor'?'required':''?>><button class="btn btn-sm btn-primary" name="accion" value="<?=$tab==='supervisor'?'reasignar':'asignar'?>"><?=$tab==='supervisor'?'Reasignar':'Asignar'?></button></form>
+<details><summary class="small text-primary">Gestionar asignación</summary><form method="post" class="d-grid gap-1 mt-1"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><select name="destino" class="form-select form-select-sm" required><option value="">Analista</option><?php foreach($analistas as $a):?><option value="<?=(int)$a['employee_id']?>"><?=cp_e($a['nombre'])?> · <?=cp_e($a['posicion'])?> (<?=(int)$a['carga']?>)</option><?php endforeach;?></select><input name="nota" class="form-control form-control-sm" maxlength="1000" placeholder="Observación" <?=$tab==='supervisor'?'required':''?>><button class="btn btn-sm btn-primary" name="accion" value="<?=$tab==='supervisor'?'reasignar':'asignar'?>"><?=$tab==='supervisor'?'Reasignar':'Asignar'?></button></form>
 <?php if($tab==='recepcion'):?><form method="post" class="d-grid gap-1 mt-2"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><input name="nota" required maxlength="1000" class="form-control form-control-sm" placeholder="Motivo de devolución"><button name="accion" value="devolver_solicitud" class="btn btn-sm btn-outline-secondary">Devolver</button></form><?php endif;?></details>
 <?php elseif($tab==='mis'&&$r['archivo_pdf']&&in_array($r['estado'],['completada'],true)):?><a class="btn btn-sm btn-outline-success" href="documento.php?id=<?=$id?>&final=1">Certificación</a>
 <?php else:?><span class="text-muted small">—</span><?php endif;?>
