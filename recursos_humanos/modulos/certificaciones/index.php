@@ -2,6 +2,12 @@
 include __DIR__ . '/../../../includes/check_auth.php';
 require_once __DIR__ . '/../../../includes/security.php';
 require_once __DIR__ . '/../../../db.php';
+require_once __DIR__.'/rrhh_peticionario.php';
+header('Cache-Control: private, no-store');
+$peticionario = null;
+try { $peticionario = cert_rrhh_peticionario($conn); }
+catch (Throwable $e) { error_log('Certificaciones: consulta RRHH no disponible'); }
+function cert_val($key) { global $peticionario; return htmlspecialchars((string)($peticionario[$key] ?? ''), ENT_QUOTES, 'UTF-8'); }
 include __DIR__ . '/../../../header.php';
 ?>
 
@@ -73,59 +79,41 @@ include __DIR__ . '/../../../header.php';
         <fieldset>
           <legend><i class="fa-solid fa-id-card me-1"></i> Datos generales del peticionario</legend>
 
+          <?php if ($peticionario): ?>
+          <p class="small text-success mb-2"><i class="fa-solid fa-check-circle me-1"></i> Datos verificados en RRHH2029</p>
+          <?php else: ?>
+          <div class="alert alert-warning py-2 small">No se pudo verificar su vinculación con RRHH2029. Consulte al administrador antes de registrar una solicitud.</div>
+          <?php endif; ?>
           <div class="row g-2">
-            <div class="col-md-6">
+            <div class="col-md-3">
+              <label class="form-label">Posición</label>
+              <input type="text" name="posicion" class="form-control" value="<?= cert_val('posicion') ?>" readonly>
+            </div>
+            <div class="col-md-9">
               <label class="form-label">Nombre y Apellido</label>
-              <input type="text" name="nombre" class="form-control" required>
+              <input type="text" name="nombre" class="form-control" value="<?= cert_val('nombre') ?>" readonly>
             </div>
             <div class="col-md-3">
               <label class="form-label">Cédula</label>
-              <input type="text" name="cedula" class="form-control" required>
+              <input type="text" name="cedula" class="form-control" value="<?= cert_val('cedula') ?>" readonly>
             </div>
             <div class="col-md-3">
               <label class="form-label">N° Seguro Social</label>
-              <input type="text" name="nss" class="form-control">
+              <input type="text" name="nss" class="form-control" value="<?= cert_val('nss') ?>" readonly>
             </div>
 
             <div class="col-md-3">
               <label class="form-label">Rango</label>
-              <select name="rango" class="form-select" required>
-                <option value="">Seleccione...</option>
-                <option>MNJ</option>
-                <option>Agente</option>
-                <option>Cabo Segundo</option>
-                <option>Cabo Primero</option>
-                <option>Sargento Segundo</option>
-                <option>Sargento Primero</option>
-                <option>Subteniente</option>
-                <option>Teniente</option>
-                <option>Capitán</option>
-                <option>Mayor</option>
-                <option>Subcomisionado</option>
-                <option>Comisionado</option>
-                <option>Subdirector</option>
-                <option>Director</option>
-              </select>
+              <input name="rango" class="form-control" value="<?= cert_val('rango') ?>" readonly>
             </div>
 
             <div class="col-md-3">
-              <label class="form-label">Posición</label>
-              <input type="text" name="posicion" class="form-control">
-            </div>
-            <div class="col-md-3">
               <label class="form-label">Planilla</label>
-              <input type="text" name="planilla" class="form-control">
+              <input type="text" name="planilla" class="form-control" placeholder="Si aplica" maxlength="20">
             </div>
             <div class="col-md-3">
               <label class="form-label">Estado</label>
-              <select id="cert-estado" name="estado" class="form-select" required>
-                <option value="">Seleccione...</option>
-                <option>Activo</option>
-                <option>Jubilado</option>
-                <option>Inactivo</option>
-                <option>Q.E.P.D.</option>
-                <option>Parentesco</option>
-              </select>
+              <input id="cert-estado" name="estado" class="form-control" value="<?= cert_val('estado') ?>" readonly>
             </div>
 
             <div class="col-md-4" id="cert-parentesco-wrap" hidden>
@@ -133,16 +121,16 @@ include __DIR__ . '/../../../header.php';
               <input type="text" name="parentesco" class="form-control">
             </div>
             <div class="col-md-4">
-              <label class="form-label">Lugar Actual de Trabajo</label>
-              <input type="text" name="lugar_trabajo" class="form-control">
+              <label class="form-label">Dirección, Zona o Servicio</label>
+              <input type="text" name="lugar_trabajo" class="form-control" value="<?= cert_val('lugar_trabajo') ?>" readonly>
             </div>
             <div class="col-md-4" id="cert-jubilacion-wrap" hidden>
               <label class="form-label">Fecha de Jubilación</label>
-              <input type="date" name="fecha_jubilacion" class="form-control">
+              <input type="date" name="fecha_jubilacion" class="form-control" value="<?= cert_val('fecha_jubilacion') ?>" readonly>
             </div>
             <div class="col-md-4">
               <label class="form-label">Teléfono Localizable</label>
-              <input type="tel" name="telefono" class="form-control" maxlength="30" required>
+              <input type="tel" name="telefono" class="form-control" value="<?= cert_val('telefono') ?>" maxlength="30" required>
             </div>
             
           </div>
@@ -150,7 +138,7 @@ include __DIR__ . '/../../../header.php';
 
         <fieldset><legend><i class="fa-solid fa-paperclip me-1"></i> Documentos de respaldo</legend><p class="small text-muted mb-2">Adjuntar cédula u otros documentos de respaldo (PDF, JPG, PNG). El almacenamiento de adjuntos aún no está habilitado.</p><input type="file" name="archivos[]" class="form-control" multiple accept=".pdf,.jpg,.jpeg,.png" disabled></fieldset>
         <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
-          <button type="submit" class="btn btn-dnrh" style="background-color:#002B7F;color:#fff;border:none;"><i class="fa-solid fa-check me-1"></i> Registrar solicitud</button>
+          <button type="submit" <?= $peticionario ? '' : 'disabled' ?> class="btn btn-dnrh" style="background-color:#002B7F;color:#fff;border:none;"><i class="fa-solid fa-check me-1"></i> Registrar solicitud</button>
           <button type="reset" class="btn btn-outline-secondary">Limpiar</button>
         </div>
 
