@@ -10,7 +10,7 @@ if (!$uid) {http_response_code(403);exit('Acceso denegado');}
 $st=$conn->prepare('SELECT id FROM usuarios WHERE id=? AND activo=1');
 $st->bind_param('i',$uid);$st->execute();$active=$st->get_result()->fetch_assoc();$st->close();
 if (!$active) {http_response_code(403);exit('Acceso denegado');}
-$tabs=['mis'=>'Mis solicitudes'];$actor=null;$error='';$rows=[];$analistas=[];$total=0;
+$tabs=['mis'=>'Mis solicitudes'];$actor=null;$error='';$rows=[];$analistas=[];$asignados=[];$total=0;
 $labels=['pendiente'=>'Pendiente','recibida'=>'Recibida','asignada'=>'Asignada','subsanacion'=>'Por subsanar','revision'=>'En revisión','firma'=>'En firma','firmada'=>'Firmada','despachada'=>'Despachada','en_proceso'=>'En proceso (anterior)','completada'=>'Completada','rechazada'=>'Rechazada'];
 try {
     cert_access_install($conn);cert_work_install($conn);$actor=cert_actor($conn);
@@ -59,6 +59,19 @@ try {
  foreach(cert_directory_role($conn,'analista') as $r){$r['carga']=$cargas[(int)$r['employee_id']]??0;$analistas[]=$r;}
  }
 }catch(Throwable $e){error_log('Certificaciones: consulta analistas '.get_class($e).' codigo '.$e->getCode().': '.$e->getMessage());if(!$error)$error='No se pudo cargar el listado de analistas.';}
+// Resolver los responsables de las filas visibles, incluso si ya no están habilitados.
+if ($tab!=='mis') {
+ try {
+    $ids=array_values(array_unique(array_filter(array_map(static fn($r)=>(int)($r['analista_id']??0),$rows))));
+    if ($ids) {
+        $pdo=cert_directory_db();
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $stmt=$pdo->prepare("SELECT id,legacy_position,CONCAT_WS(' ',first_name,last_name) AS nombre FROM employees WHERE id IN ($marks)");
+        $stmt->execute($ids);
+        foreach($stmt->fetchAll() as $person)$asignados[(int)$person['id']]=$person;
+    }
+ } catch(Throwable $e){error_log('Certificaciones: responsables no disponibles '.get_class($e));}
+}
 include __DIR__.'/../../../header.php';
 ?>
 <style>
@@ -70,19 +83,19 @@ include __DIR__.'/../../../header.php';
 <?php if($error):?><div class="alert alert-warning py-2"><?=cp_e($error)?></div><?php elseif(isset($_GET['ok'])):?><div class="alert alert-success py-2">Movimiento registrado.</div><?php endif;?>
 <div class="card mb-3"><div class="card-body p-3"><form method="get" class="row g-2 align-items-end"><input type="hidden" name="tab" value="<?=cp_e($tab)?>"><div class="col-md-6"><label class="form-label small mb-1">Buscar</label><input name="q" value="<?=cp_e($q)?>" class="form-control form-control-sm" placeholder="Número, funcionario o certificación"></div><div class="col-md-4"><label class="form-label small mb-1">Estado</label><select name="estado" class="form-select form-select-sm"><option value="">Todos</option><?php foreach($labels as $key=>$label):?><option value="<?=cp_e($key)?>" <?=$estado===$key?'selected':''?>><?=cp_e($label)?></option><?php endforeach;?></select></div><div class="col-md-2 d-flex gap-2"><button class="btn btn-sm btn-primary">Filtrar</button><a class="btn btn-sm btn-outline-secondary" href="?tab=<?=cp_e($tab)?>">Limpiar</a></div></form></div></div>
 <div class="card"><div class="card-body p-2"><div class="px-2 py-2 small text-muted"><?=cp_e($tabs[$tab])?> · <?=$total?> solicitudes</div>
-<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0"><thead class="table-light"><tr><th>N.º</th><th>Funcionario / certificación</th><th>Fecha</th><th>Estado</th><th>Documento</th><th>Acción</th></tr></thead><tbody>
+<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0"><thead class="table-light"><tr><th>N.º</th><th>Funcionario / certificación</th><th>Fecha</th><th>Estado</th><?php if($tab!=='mis'):?><th>Analista asignado</th><?php endif;?><th>Documento</th><th>Acción</th></tr></thead><tbody>
 <?php foreach($rows as $r):$stage=$r['etapa'];$id=(int)$r['id'];?>
-<tr><td><?=$id?></td><td><strong><?=cp_e($r['nombre'])?></strong><div class="small text-muted"><?=cp_e($r['tipo_certificacion'])?></div></td><td><?=cp_e($r['fecha_solicitud'])?></td><td><span class="badge text-bg-light"><?=cp_e($labels[$stage]??$stage)?></span></td><td><?php if($r['archivo_solicitud']):?><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>"><i class="fa-solid fa-file-pdf"></i> Ver</a><?php else:?>—<?php endif;?></td>
+<tr><td><?=$id?></td><td><strong><?=cp_e($r['nombre'])?></strong><div class="small text-muted"><?=cp_e($r['tipo_certificacion'])?></div></td><td><?=cp_e($r['fecha_solicitud'])?></td><td><span class="badge text-bg-light"><?=cp_e($labels[$stage]??$stage)?></span></td><?php if($tab!=='mis'):?><td><?php $aid=(int)($r['analista_id']??0);$person=$asignados[$aid]??null;if($person):?><strong><?=cp_e($person['nombre'])?></strong><div class="small text-muted">Posición <?=cp_e($person['legacy_position'])?></div><?php elseif($aid):?><span class="small text-muted">Funcionario #<?=$aid?> · nombre no disponible</span><?php else:?><span class="text-muted small">Sin asignar</span><?php endif;?></td><?php endif;?><td><?php if($r['archivo_solicitud']):?><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>"><i class="fa-solid fa-file-pdf"></i> Ver</a><?php else:?>—<?php endif;?></td>
 <td>
 <?php if($tab==='recepcion'&&$stage==='pendiente'):?>
 <form method="post"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><button name="accion" value="recibir" class="btn btn-sm btn-primary">Recibir</button></form>
 <?php elseif(($tab==='recepcion'&&$stage==='recibida')||($tab==='supervisor'&&$stage==='asignada')):?>
-<details><summary class="small text-primary">Gestionar asignación</summary><form method="post" class="d-grid gap-1 mt-1"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><select name="destino" class="form-select form-select-sm" required><option value="">Analista</option><?php foreach($analistas as $a):?><option value="<?=(int)$a['employee_id']?>"><?=cp_e($a['nombre'])?> · <?=cp_e($a['posicion'])?> (<?=(int)$a['carga']?>)</option><?php endforeach;?></select><input name="nota" class="form-control form-control-sm" maxlength="1000" placeholder="Observación" <?=$tab==='supervisor'?'required':''?>><button class="btn btn-sm btn-primary" name="accion" value="<?=$tab==='supervisor'?'reasignar':'asignar'?>"><?=$tab==='supervisor'?'Reasignar':'Asignar'?></button></form>
+<details><summary class="small text-primary">Gestionar asignación</summary><form method="post" class="d-grid gap-1 mt-1"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><select name="destino" class="form-select form-select-sm" required><option value="">Analista</option><?php foreach($analistas as $a):?><option value="<?=(int)$a['employee_id']?>" <?=((int)$r['analista_id']===(int)$a['employee_id'])?'selected':''?>><?=cp_e($a['nombre'])?> · <?=cp_e($a['posicion'])?> (<?=(int)$a['carga']?>)</option><?php endforeach;?></select><input name="nota" class="form-control form-control-sm" maxlength="1000" placeholder="Observación" <?=$tab==='supervisor'?'required':''?>><button class="btn btn-sm btn-primary" name="accion" value="<?=$tab==='supervisor'?'reasignar':'asignar'?>"><?=$tab==='supervisor'?'Reasignar':'Asignar'?></button></form>
 <?php if($tab==='recepcion'):?><form method="post" class="d-grid gap-1 mt-2"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><input name="nota" required maxlength="1000" class="form-control form-control-sm" placeholder="Motivo de devolución"><button name="accion" value="devolver_solicitud" class="btn btn-sm btn-outline-secondary">Devolver</button></form><?php endif;?></details>
 <?php elseif($tab==='mis'&&$r['archivo_pdf']&&in_array($r['estado'],['completada'],true)):?><a class="btn btn-sm btn-outline-success" href="documento.php?id=<?=$id?>&final=1">Certificación</a>
 <?php else:?><span class="text-muted small">—</span><?php endif;?>
 </td></tr>
-<?php endforeach;if(!$rows):?><tr><td colspan="6" class="text-center text-muted py-4">No hay solicitudes en esta bandeja.</td></tr><?php endif;?>
+<?php endforeach;if(!$rows):?><tr><td colspan="<?=$tab==='mis'?6:7?>" class="text-center text-muted py-4">No hay solicitudes en esta bandeja.</td></tr><?php endif;?>
 </tbody></table></div>
 <div class="d-flex justify-content-between align-items-center p-2 small"><span>Página <?=$page?> de <?=max(1,(int)ceil($total/$per))?></span><div class="d-flex gap-1"><?php foreach(['Anterior'=>max(1,$page-1),'Siguiente'=>min(max(1,(int)ceil($total/$per)),$page+1)] as $label=>$p):?><a class="btn btn-sm btn-outline-secondary" href="?<?=cp_e(http_build_query(['tab'=>$tab,'q'=>$q,'estado'=>$estado,'page'=>$p]))?>"><?=cp_e($label)?></a><?php endforeach;?></div></div></div></div>
 </div>
