@@ -52,9 +52,7 @@ function cert_work_reception(mysqli $db,int $id,string $accion,int $destino,stri
         if (in_array($accion,['asignar','reasignar'],true)) {
             $a=cert_access_get($db,$destino);
             if (!$a['habilitado'] || !in_array('analista',$a['roles'],true)) throw new RuntimeException('Analista no habilitado');
-            $s=$db->prepare('SELECT u.id FROM cert_identidades i JOIN usuarios u ON u.id=i.usuario_id WHERE i.employee_id=? AND u.activo=1');
-            $s->bind_param('i',$destino);$s->execute();$ok=$s->get_result()->fetch_assoc();$s->close();
-            if (!$ok) throw new RuntimeException('Analista sin identidad vinculada');
+            if (!cert_directory_role_eligible($destino)) throw new RuntimeException('Analista no activo en RRHH');
             $analista=$destino;
         }
         $s=$db->prepare('UPDATE cert_flujo SET etapa=?,analista_id=? WHERE solicitud_id=?');
