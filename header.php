@@ -22,7 +22,7 @@ require_once __DIR__ . '/includes/security.php';
 <body>
 <nav class="navbar navbar-expand-md navbar-dark" style="background:#003366;">
   <div class="container-fluid">
-    <a class="navbar-brand d-flex align-items-center" href="/rendicion_cuentas/index.php">
+    <a class="navbar-brand d-flex align-items-center" href="/rendicion_cuentas/login.php">
       <img src="<?= htmlspecialchars(defined('APP_LOGO') ? APP_LOGO : '/rendicion_cuentas/assets/img/images/escudo_policia.png') ?>" alt="Logo" style="height:56px;" class="me-2">
       <span class="fw-semibold"><?= htmlspecialchars(defined('APP_NAME') ? APP_NAME : 'Sistema de Recursos Humanos') ?></span>
     </a>
