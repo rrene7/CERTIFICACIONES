@@ -77,7 +77,10 @@ $pdf->SetFont('Arial','B',11);
 foreach (['REPÚBLICA DE PANAMÁ','MINISTERIO DE SEGURIDAD PÚBLICA','DIRECCIÓN NACIONAL DE RECURSOS HUMANOS'] as $line) $pdf->Cell(0,5,cert_text($line),0,1,'C');
 $pdf->Ln(5);
 $pdf->SetFont('Arial','',10);
-$pdf->Cell(0,6,cert_text(cert_limit($lugar,45).', '.$fecha),0,1,'R');
+$fechaFormato = DateTimeImmutable::createFromFormat('!Y-m-d', $fecha);
+$meses=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+$fechaImpresion=$fechaFormato ? $fechaFormato->format('j').' de '.$meses[(int)$fechaFormato->format('n')-1].' de '.$fechaFormato->format('Y') : $fecha;
+$pdf->Cell(0,6,cert_text(cert_limit($lugar,45).', '.$fechaImpresion),0,1,'R');
 $pdf->Ln(3);
 $pdf->MultiCell(0,5,cert_text($director),0,'L');
 $pdf->Ln(4);
@@ -92,26 +95,75 @@ foreach ($catalogo as $op) {
     $pdf->SetX($x+7);
     $pdf->Cell(0,6,cert_text($op),0,1);
 }
-$pdf->Ln(2);
-$pdf->MultiCell(0,5,cert_text(($tipo==='Otros'?'Otros: ':'Para uso exclusivo de / motivo: ').cert_limit($otros,300)),0,'L');
-$pdf->Ln(4);
-$pdf->SetFont('Arial','B',11);
-$pdf->Cell(0,7,cert_text('DATOS GENERALES DEL PETICIONARIO'),0,1,'C');
+$pdf->Ln(3);
+// Campos de ancho fijo: las etiquetas y los valores mantienen su alineación.
+function cert_field($pdf,$x,$y,$w,$label,$value,$labelWidth=0) {
+    $pdf->SetXY($x,$y);
+    $pdf->SetFont('Arial','',10);
+    $label=cert_text($label);
+    $lw=$labelWidth ?: $pdf->GetStringWidth($label)+3;
+    $pdf->Cell($lw,6,$label);
+    $value=cert_text(preg_replace('/\s+/u',' ',trim((string)$value)));
+    $available=$w-$lw-2;
+    $size=10;
+    while ($size>7 && $pdf->GetStringWidth($value)>$available) { $size-=.5; $pdf->SetFont('Arial','',$size); }
+    if ($pdf->GetStringWidth($value)>$available) {
+        while (strlen($value)>0 && $pdf->GetStringWidth($value.'...')>$available) $value=substr($value,0,-1);
+        $value.='...';
+    }
+    $pdf->Cell($w-$lw,6,$value,0,0,'L');
+    $pdf->SetDrawColor(95,95,95);
+    $pdf->SetLineWidth(.18);
+    $pdf->Line($x+$lw,$y+5.7,$x+$w-2,$y+5.7);
+    $pdf->SetFont('Arial','',10);
+}
+$y=$pdf->GetY();
+$pdf->SetXY(15,$y);
 $pdf->SetFont('Arial','',10);
-foreach ([
- 'Nombre y Apellido: '.cert_limit($nombre,100),
- 'Cédula: '.cert_limit($cedula,30).'     N.° de Seguro Social: '.cert_limit($nss,30),
- 'Rango: '.cert_limit($rango,35).'     Posición: '.cert_limit($posicion,20).'     Planilla: '.cert_limit($planilla,20),
- 'Estado: '.cert_limit($estado,25).'     Parentesco: '.cert_limit($parentesco,55),
- 'Lugar actual de trabajo: '.cert_limit($lugar_trabajo,100),
- 'Fecha de jubilación: '.cert_limit($fecha_jubilacion,20).'     Teléfono: '.cert_limit($telefono,30)
-] as $line) { $pdf->MultiCell(0,6,cert_text($line),0,'L'); }
-$pdf->SetY(max(235,$pdf->GetY()+9));
-$pdf->Cell(85,5,'________________________________',0,1,'C');
-$pdf->Cell(85,5,cert_text('Firma del solicitante'),0,1,'C');
-$pdf->SetY(251);
-$pdf->SetFont('Arial','',9);
-$pdf->Cell(0,5,cert_text('En caso de fallecimiento, adjuntar documentación de soporte.'),0,1,'R');
+$pdf->MultiCell(185,5,cert_text(($tipo==='Otros'?'Otros: ':'Para uso exclusivo de / motivo: ').cert_limit($otros,300)),0,'L');
+$y=max($pdf->GetY()+3,$y+13);
+$pdf->Line(15,$y,200,$y);
+$pdf->SetXY(15,$y+2);
+$pdf->SetFont('Arial','B',11);
+$pdf->Cell(185,7,cert_text('DATOS GENERALES DEL PETICIONARIO'),0,1,'C');
+$y=$pdf->GetY()+3;
+cert_field($pdf,15,$y,185,'Nombre y apellido:',$nombre,36);
+$y+=9;
+cert_field($pdf,15,$y,88,'Cédula:',$cedula,18);
+cert_field($pdf,106,$y,94,'N.° Seguro Social:',$nss,36);
+$y+=9;
+cert_field($pdf,15,$y,68,'Rango:',$rango,15);
+cert_field($pdf,85,$y,56,'Posición:',$posicion,19);
+cert_field($pdf,143,$y,57,'Planilla:',$planilla,17);
+$y+=10;
+$pdf->SetFont('Arial','',10);
+foreach (['Activo','Jubilado','Inactivo','Q.E.P.D.','Parentesco'] as $i=>$op) {
+    $x=15+$i*37;
+    $pdf->Rect($x,$y+1,3.5,3.5);
+    if ($estado===$op) {
+        $pdf->Line($x+.5,$y+2.5,$x+1.4,$y+3.7);
+        $pdf->Line($x+1.4,$y+3.7,$x+3.1,$y+1.5);
+    }
+    $pdf->SetXY($x+5,$y);
+    $pdf->Cell(31,6,cert_text($op));
+}
+$y+=9;
+cert_field($pdf,15,$y,185,'Parentesco:',$parentesco,25);
+$y+=9;
+cert_field($pdf,15,$y,185,'Lugar actual de trabajo:',$lugar_trabajo,43);
+$y+=9;
+cert_field($pdf,15,$y,88,'Fecha de jubilación:',$fecha_jubilacion,38);
+cert_field($pdf,106,$y,94,'Teléfono localizable:',$telefono,39);
+$y+=10;
+$pdf->SetXY(15,$y);
+$pdf->Line(15,$y+4,85,$y+4);
+$pdf->SetXY(15,$y+5);
+$pdf->Cell(70,5,cert_text('Firma del solicitante'),0,0,'C');
+$pdf->SetXY(90,$y+5);
+$pdf->SetFont('Arial','',8);
+$pdf->MultiCell(110,4,cert_text('En caso de fallecimiento, adjuntar documentación de soporte.'),0,'R');
+$pdf->SetY(263);
+$pdf->Line(15,261,200,261);
 $pdf->SetFont('Arial','B',9);
 $pdf->Cell(0,5,cert_text('POLICÍA NACIONAL — PROTEGER Y SERVIR'),0,1,'C');
 
