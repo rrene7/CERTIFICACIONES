@@ -155,11 +155,11 @@ foreach (['Activo','Jubilado','Inactivo','Q.E.P.D.','Parentesco'] as $i=>$op) {
 $y+=9;
 cert_field($pdf,15,$y,185,'Parentesco:',$parentesco,25);
 $y+=9;
-cert_field($pdf,15,$y,185,'Dirección, Zona o Servicio:',$lugar_trabajo,43);
+cert_field($pdf,15,$y,185,'Dirección, Zona o Servicio:',$lugar_trabajo,49);
 $y+=9;
 cert_field($pdf,15,$y,88,'Fecha de jubilación:',$fecha_jubilacion,38);
 cert_field($pdf,106,$y,94,'Teléfono localizable:',$telefono,39);
-$y+=10;
+$y+=16;
 $pdf->SetXY(15,$y);
 $pdf->Line(15,$y+4,85,$y+4);
 $pdf->SetXY(15,$y+5);
