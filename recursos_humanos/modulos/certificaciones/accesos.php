@@ -62,3 +62,37 @@ function cert_actor(mysqli $db): ?array {
 function cert_actor_has(?array $actor,string $role): bool {
     return $actor!==null && in_array($role,$actor['roles'],true);
 }
+
+/** Funcionarios habilitados por identidad RRHH, sin exigir una cuenta local. */
+function cert_directory_role(mysqli $db,string $role): array {
+    if (!isset(cert_roles()[$role])) throw new InvalidArgumentException('Rol inválido');
+    $ids=[];
+    $res=$db->query('SELECT employee_id,roles_json FROM cert_accesos WHERE habilitado=1');
+    while($row=$res->fetch_assoc()) {
+        if(in_array($role,(array)json_decode($row['roles_json'],true),true)) $ids[]=(int)$row['employee_id'];
+    }
+    if(!$ids) return [];
+    $pdo=cert_directory_db();
+    $out=[];
+    foreach(array_chunk($ids,200) as $chunk) {
+        $marks=implode(',',array_fill(0,count($chunk),'?'));
+        $q=$pdo->prepare("SELECT e.id AS employee_id,e.legacy_position AS posicion,
+            CONCAT_WS(' ',NULLIF(TRIM(e.first_name),''),NULLIF(TRIM(e.last_name),'')) AS nombre
+            FROM employees e JOIN statuses s ON s.id=e.status_id
+            WHERE e.id IN ($marks) AND e.is_position_placeholder=0
+            AND e.document_number IS NOT NULL AND e.document_number<>'' AND s.is_active=1 AND s.is_vacant=0");
+        $q->execute($chunk);
+        foreach($q->fetchAll() as $r) $out[]=$r;
+    }
+    usort($out,static fn($x,$y)=>strcasecmp($x['nombre'],$y['nombre']));
+    return $out;
+}
+function cert_directory_role_eligible(int $employee): bool {
+    if($employee<1)return false;
+    $pdo=cert_directory_db();
+    $q=$pdo->prepare("SELECT e.id FROM employees e JOIN statuses s ON s.id=e.status_id
+        WHERE e.id=? AND e.is_position_placeholder=0 AND e.document_number IS NOT NULL
+        AND e.document_number<>'' AND s.is_active=1 AND s.is_vacant=0 LIMIT 1");
+    $q->execute([$employee]);
+    return (bool)$q->fetchColumn();
+}
