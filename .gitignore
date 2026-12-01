@@ -1,0 +1,51 @@
+.env
+.env.*
+db.php
+/config/
+/db/
+/uploads/
+*.bak
+*.sql
+*.log
+*.zip
+*.pem
+*.key
+*.pfx
+desktop.ini
+crear_usuarios.php
+crear_hash.php
+test.php
+/organizar proyecto/
+proyecto iglesia dgi.txt
+*.local.php
+config.php
+ldap.php
+email.php
+header_backup.php
+uploads/
+pdfs/
+*.pdf
+*.xlsx
+*.csv
+*.mdb
+*.accdb
+*.sqlite
+*.7z
+*.rar
+organizar proyecto
+*.local.php
+config.php
+ldap.php
+email.php
+header_backup.php
+uploads/
+pdfs/
+*.pdf
+*.xlsx
+*.csv
+*.mdb
+*.accdb
+*.sqlite
+*.7z
+*.rar
+organizar proyecto
