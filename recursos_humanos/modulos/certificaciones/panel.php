@@ -1,234 +1,85 @@
-﻿<?php
-include __DIR__ . '/../../../includes/check_auth.php';
-require_once __DIR__ . '/../../../db.php';
-require_once __DIR__ . '/../../../includes/security.php';
-
-$rol_nombre = $_SESSION['usuario_rol'] ?? '';
-$permitidos = ['admin','rrhh','direccion','analista','usuario'];
-if (!in_array($rol_nombre, $permitidos, true)) { header('Location: ../../../login.php'); exit; }
-$usuario_id = (int)($_SESSION['usuario_id'] ?? 0);
-
-// Filtros
-$estadoAllowed = ['','pendiente','en_proceso','completada','rechazada'];
-$estadoProvided = array_key_exists('estado', $_GET);
-$estado = $_GET['estado'] ?? '';
-if (!in_array($estado, $estadoAllowed, true)) { $estado = ''; }
-// Por defecto para analista: solo pendientes si no se indicó filtro
-if ($rol_nombre === 'analista' && !$estadoProvided) { $estado = 'pendiente'; }
-$q  = trim($_GET['q'] ?? '');
-$fd = trim($_GET['desde'] ?? '');
-$fh = trim($_GET['hasta'] ?? '');
-$solo_mias = false; if ($rol_nombre === 'usuario') { $solo_mias = (($_GET['solo_mias'] ?? '1') === '1'); } else { $solo_mias = (($_GET['solo_mias'] ?? '0') === '1'); }
-
-$whereParts = [];
-if ($estado !== '') { $whereParts[] = "sc.estado = '".$conn->real_escape_string($estado)."'"; }
-if ($q !== '') { $like = '%'.$conn->real_escape_string($q).'%'; $whereParts[] = "(u.nombre LIKE '".$like."' OR u.email LIKE '".$like."')"; }
-if ($fd !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/',$fd)) { $whereParts[] = "DATE(sc.fecha_solicitud) >= '".$conn->real_escape_string($fd)."'"; }
-if ($fh !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/',$fh)) { $whereParts[] = "DATE(sc.fecha_solicitud) <= '".$conn->real_escape_string($fh)."'"; }
-if (($rol_nombre === 'usuario' && $usuario_id > 0) || ($solo_mias && $usuario_id > 0)) { $whereParts[] = "sc.usuario_id = ".$usuario_id; }
-$where = $whereParts ? (' WHERE '.implode(' AND ', $whereParts)) : '';
-
-// Paginación
-$page = max(1, (int)($_GET['page'] ?? 1));
-$per  = min(100, max(10, (int)($_GET['per'] ?? 20)));
-$offset = ($page - 1) * $per;
-
-// Conteo total
-$countSql = "SELECT COUNT(*) AS total FROM solicitudes_certificaciones sc JOIN usuarios u ON sc.usuario_id = u.id".$where;
-$total = 0; if ($cr = $conn->query($countSql)) { $rr = $cr->fetch_assoc(); $total = (int)($rr['total'] ?? 0); }
-
-// Export CSV
-if (isset($_GET['export']) && $_GET['export'] === 'csv') {
-    header('Content-Type: text/csv; charset=UTF-8');
-    header('Content-Disposition: attachment; filename="certificaciones_'.date('Ymd_His').'.csv"');
-    $out = fopen('php://output', 'w');
-    if (in_array($rol_nombre, ['admin','direccion','analista'], true)) {
-        fputcsv($out, ['ID','Nombre','Email','Tipo','Estado Laboral','Estado','Fecha Solicitud','Fecha Respuesta','PDF Solicitud','PDF Final','Motivo']);
-        $csvSql = "SELECT sc.id,u.nombre,u.email,sc.tipo_certificacion,sc.estado_laboral,sc.estado,sc.fecha_solicitud,sc.fecha_respuesta,sc.archivo_solicitud,sc.archivo_pdf,sc.motivo FROM solicitudes_certificaciones sc JOIN usuarios u ON sc.usuario_id=u.id".$where." ORDER BY CASE sc.estado WHEN 'pendiente' THEN 1 WHEN 'en_proceso' THEN 2 WHEN 'completada' THEN 3 WHEN 'rechazada' THEN 4 ELSE 5 END, sc.fecha_solicitud DESC";
-    } else {
-        fputcsv($out, ['ID','Nombre','Email','Tipo','Estado Laboral','Estado','Fecha Solicitud','Fecha Respuesta','PDF Solicitud','PDF Final']);
-        $csvSql = "SELECT sc.id,u.nombre,u.email,sc.tipo_certificacion,sc.estado_laboral,sc.estado,sc.fecha_solicitud,sc.fecha_respuesta,sc.archivo_solicitud,sc.archivo_pdf FROM solicitudes_certificaciones sc JOIN usuarios u ON sc.usuario_id=u.id".$where." ORDER BY CASE sc.estado WHEN 'pendiente' THEN 1 WHEN 'en_proceso' THEN 2 WHEN 'completada' THEN 3 WHEN 'rechazada' THEN 4 ELSE 5 END, sc.fecha_solicitud DESC";
-    }
-    if ($csvRes = $conn->query($csvSql)) { while($r=$csvRes->fetch_row()){ fputcsv($out,$r); } }
-    fclose($out); exit;
-}
-
-// Consulta principal
-$sql = "SELECT sc.id,
-               u.nombre AS nombre,
-               u.email  AS email,
-               sc.tipo_certificacion,
-               sc.estado_laboral,
-               sc.estado,
-               sc.fecha_solicitud,
-               sc.fecha_respuesta,
-               sc.archivo_solicitud,
-               sc.archivo_pdf,
-               sc.motivo
-        FROM solicitudes_certificaciones sc
-        JOIN usuarios u ON sc.usuario_id = u.id".
-        $where.
-       " ORDER BY CASE sc.estado WHEN 'pendiente' THEN 1 WHEN 'en_proceso' THEN 2 WHEN 'completada' THEN 3 WHEN 'rechazada' THEN 4 ELSE 5 END, sc.fecha_solicitud DESC";
-$sql .= " LIMIT $per OFFSET $offset";
-$result = $conn->query($sql);
-
-// KPI SLA promedio (días) con filtros actuales
-$slaSql = "SELECT AVG(TIMESTAMPDIFF(HOUR, sc.fecha_solicitud, sc.fecha_respuesta)) AS h FROM solicitudes_certificaciones sc JOIN usuarios u ON sc.usuario_id=u.id".$where." AND sc.fecha_respuesta IS NOT NULL";
-$slaVal = null; if ($rSla = $conn->query($slaSql)) { $rowSla = $rSla->fetch_assoc(); $h = (float)($rowSla['h'] ?? 0); if ($h>0) { $slaVal = round($h/24, 1); } }
-
-ob_start();
-?>
-<div class="container-fluid my-4">
-  <div class="d-flex justify-content-between align-items-center mb-3">
-    <h3 class="mb-0"><i class="fa-solid fa-clipboard-list me-2"></i>Panel de Certificaciones</h3>
-    <?php if ($slaVal !== null): ?>
-      <span class="badge bg-primary">SLA prom: <?= $slaVal ?> d</span>
-    <?php endif; ?>
-    <?php if (in_array($rol_nombre, ['admin','usuario'], true)): ?>
-      <a href="index.php" class="btn btn-outline-success">
-        <i class="fa-solid fa-file-circle-plus"></i> Crear mi Certificación
-      </a>
-    <?php endif; ?>
-  </div>
-
-  <div class="card shadow-sm mb-3">
-    <div class="card-body">
-      <form class="row g-2 align-items-end" method="get">
-        <div class="col-md-2">
-          <label class="form-label">Estado</label>
-          <select name="estado" class="form-select">
-            <option value="">Todos</option>
-            <?php $opts=['pendiente'=>'Pendiente','en_proceso'=>'En proceso','completada'=>'Completada','rechazada'=>'Rechazada']; foreach($opts as $k=>$v): ?>
-              <option value="<?= $k ?>" <?= $estado===$k?'selected':'' ?>><?= $v ?></option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div class="col-md-3">
-          <label class="form-label">Buscar</label>
-          <input type="text" name="q" value="<?= htmlspecialchars($q) ?>" class="form-control" placeholder="nombre o email...">
-        </div>
-        <div class="col-md-2">
-          <label class="form-label">Desde</label>
-          <input type="date" name="desde" value="<?= htmlspecialchars($fd) ?>" class="form-control">
-        </div>
-        <div class="col-md-2">
-          <label class="form-label">Hasta</label>
-          <input type="date" name="hasta" value="<?= htmlspecialchars($fh) ?>" class="form-control">
-        </div>
-        <?php if ($rol_nombre !== 'usuario'): ?>
-        <div class="col-md-2 form-check ms-2">
-          <input class="form-check-input" type="checkbox" name="solo_mias" value="1" id="solo_mias" <?= $solo_mias? 'checked':''; ?>>
-          <label for="solo_mias" class="form-check-label">Solo mis solicitudes</label>
-        </div>
-        <?php endif; ?>
-        <div class="col-12">
-          <button class="btn btn-primary"><i class="fa-solid fa-filter me-1"></i> Filtrar</button>
-          <a class="btn btn-outline-secondary" href="panel.php">Limpiar</a>
-        </div>
-      </form>
-      <?php $qsBase = 'q=' . urlencode($q)
-                     . '&desde=' . urlencode($fd)
-                     . '&hasta=' . urlencode($fh)
-                     . '&solo_mias=' . ($solo_mias ? '1' : '0')
-                     . '&per=' . $per
-                     . '&page=1'; ?>
-      </div>
-    </div>
-  </div>
-
-  <div class="card shadow-sm">
-    <div class="card-header bg-primary text-white d-flex justify-content-between">
-      <h5 class="mb-0"><i class="fa-solid fa-file-lines me-2"></i>Solicitudes Registradas</h5>
-      <div>
-        <a href="?export=csv&estado=<?= urlencode($estado) ?>&q=<?= urlencode($q) ?>&desde=<?= urlencode($fd) ?>&hasta=<?= urlencode($fh) ?>&solo_mias=<?= $solo_mias?'1':'0' ?>" class="btn btn-sm btn-light"><i class="fa-solid fa-file-csv"></i> Exportar CSV</a>
-      </div>
-    </div>
-    <div class="card-body">
-      <div class="d-flex justify-content-between align-items-center mb-2">
-        <div class="text-muted">Total: <?= $total ?> | Página <?= $page ?></div>
-        <div class="btn-group">
-          <?php $prev = max(1, $page-1); $next = ($page*$per < $total) ? $page+1 : $page; ?>
-          <a class="btn btn-sm btn-outline-secondary" href="?page=<?= $prev ?>&per=<?= $per ?>&estado=<?= urlencode($estado) ?>&q=<?= urlencode($q) ?>&desde=<?= urlencode($fd) ?>&hasta=<?= urlencode($fh) ?>&solo_mias=<?= $solo_mias?'1':'0' ?>">« Anterior</a>
-          <a class="btn btn-sm btn-outline-secondary" href="?page=<?= $next ?>&per=<?= $per ?>&estado=<?= urlencode($estado) ?>&q=<?= urlencode($q) ?>&desde=<?= urlencode($fd) ?>&hasta=<?= urlencode($fh) ?>&solo_mias=<?= $solo_mias?'1':'0' ?>">Siguiente »</a>
-        </div>
-      </div>
-
-      <?php if ($result && $result->num_rows > 0): ?>
-      <div class="table-responsive">
-        <table class="table table-bordered table-striped align-middle text-center">
-          <thead class="table-dark">
-            <tr>
-              <th>#</th>
-              <th>Nombre</th>
-              <th>Email</th>
-              <th>Tipo</th>
-              <th>Estado Laboral</th>
-              <th>Estado</th>
-              <th>Fecha Solicitud</th>
-              <th>Fecha Respuesta</th>
-              <th>Solicitud</th>
-              <th>Certificación</th>
-              <th>Gestionar</th>
-            </tr>
-          </thead>
-          <tbody>
-            <?php $n = 1 + $offset; while ($row = $result->fetch_assoc()): ?>
-              <?php
-                $badge = 'secondary';
-                switch ($row['estado']) {
-                  case 'pendiente':   $badge='warning'; break;
-                  case 'en_proceso':  $badge='info';    break;
-                  case 'completada':  $badge='success'; break;
-                  case 'rechazada':   $badge='danger';  break;
-                }
-              ?>
-              <tr>
-                <td><?= $n++ ?></td>
-                <td><?= htmlspecialchars($row['nombre']) ?></td>
-                <td><?= htmlspecialchars($row['email']) ?></td>
-                <td><?= htmlspecialchars($row['tipo_certificacion']) ?></td>
-                <td><?= htmlspecialchars($row['estado_laboral']) ?></td>
-                <td>
-                  <span class="badge bg-<?= $badge ?>" <?php if ($row['estado']==='rechazada' && !empty($row['motivo'])): ?> title="<?= htmlspecialchars($row['motivo']) ?>" <?php endif; ?>><?= strtoupper($row['estado']) ?></span>
-                </td>
-                <td><?= htmlspecialchars($row['fecha_solicitud']) ?></td>
-                <td><?= htmlspecialchars($row['fecha_respuesta'] ?? '') ?: '—' ?></td>
-                <td>
-                  <?php if (!empty($row['archivo_solicitud'])): ?>
-                    <a href="../../../<?= htmlspecialchars($row['archivo_solicitud']) ?>" target="_blank" class="btn btn-sm btn-outline-secondary">
-                      <i class="fa-solid fa-file-pdf"></i> Ver
-                    </a>
-                  <?php else: ?><span class="text-muted">N/D</span><?php endif; ?>
-                </td>
-                <td>
-                  <?php if (!empty($row['archivo_pdf'])): ?>
-                    <a href="../../../<?= htmlspecialchars($row['archivo_pdf']) ?>" target="_blank" class="btn btn-sm btn-outline-success">
-                      <i class="fa-solid fa-file-signature"></i> Ver
-                    </a>
-                  <?php else: ?><span class="text-muted">N/D</span><?php endif; ?>
-                </td>
-                <td>
-                  <?php if (in_array($rol_nombre, ['admin','direccion','analista'], true)): ?>
-                    <a href="../../../recursos_humanos/certificaciones.php?focus=<?= (int)$row['id'] ?>" class="btn btn-sm btn-outline-primary">
-                      <i class="fa-solid fa-wrench"></i> Gestionar
-                    </a>
-                  <?php else: ?>
-                    <span class="text-muted">N/D</span>
-                  <?php endif; ?>
-                </td>
-              </tr>
-            <?php endwhile; ?>
-          </tbody>
-        </table>
-      </div>
-      <?php else: ?>
-        <p class="text-center text-muted mb-0">Sin resultados con los filtros actuales.</p>
-      <?php endif; ?>
-    </div>
-  </div>
-</div>
 <?php
-$contenido = ob_get_clean();
-include __DIR__ . '/../../../admin/plantilla.php';
+require_once __DIR__.'/../../../includes/check_auth.php';
+require_once __DIR__.'/../../../includes/security.php';
+require_once __DIR__.'/../../../db.php';
+require_once __DIR__.'/flujo.php';
+header('Cache-Control: private, no-store');
+function cp_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+$uid=(int)($_SESSION['usuario_id']??0);
+if (!$uid) {http_response_code(403);exit('Acceso denegado');}
+$st=$conn->prepare('SELECT id FROM usuarios WHERE id=? AND activo=1');
+$st->bind_param('i',$uid);$st->execute();$active=$st->get_result()->fetch_assoc();$st->close();
+if (!$active) {http_response_code(403);exit('Acceso denegado');}
+$tabs=['mis'=>'Mis solicitudes'];$actor=null;$error='';$rows=[];$analistas=[];$total=0;
+$labels=['pendiente'=>'Pendiente','recibida'=>'Recibida','asignada'=>'Asignada','subsanacion'=>'Por subsanar','revision'=>'En revisión','firma'=>'En firma','firmada'=>'Firmada','despachada'=>'Despachada','en_proceso'=>'En proceso (anterior)','completada'=>'Completada','rechazada'=>'Rechazada'];
+try {
+    cert_access_install($conn);cert_work_install($conn);$actor=cert_actor($conn);
+    foreach(['recepcion'=>'Recepción','analista'=>'Mis asignaciones','revisor'=>'Revisión y despacho','firmante'=>'Firma','supervisor'=>'Supervisión'] as $role=>$label) if(cert_actor_has($actor,$role))$tabs[$role]=$label;
+} catch(Throwable $e){error_log('Certificaciones: inicio panel '.get_class($e));$error='No se pudo cargar la configuración de accesos.';}
+$tab=(string)($_GET['tab']??'mis');
+if(!isset($tabs[$tab])){http_response_code(403);exit('Bandeja no autorizada');}
+$q=mb_substr(trim((string)($_GET['q']??'')),0,100);$estado=(string)($_GET['estado']??'');
+if(!isset($labels[$estado]))$estado='';
+$page=max(1,min(100000,(int)($_GET['page']??1)));$per=20;
+$eid=(int)($actor['employee_id']??0);
+$stage="COALESCE(f.etapa,s.estado)";
+$scope=match($tab){
+ 'mis'=>"s.usuario_id=$uid",
+ 'recepcion'=>"s.estado='pendiente' AND $stage IN ('pendiente','recibida','subsanacion')",
+ 'analista'=>"s.estado='pendiente' AND f.analista_id=$eid AND f.etapa='asignada'",
+ 'revisor'=>"s.estado='pendiente' AND f.revisor_id=$eid AND f.etapa IN ('revision','firmada')",
+ 'firmante'=>"s.estado='pendiente' AND f.firmante_id=$eid AND f.etapa='firma'",
+ 'supervisor'=>'1=1',
+ default=>'1=0'
+};
+try {
+ if($error!=='')throw new RuntimeException('Configuración no disponible');
+ if($_SERVER['REQUEST_METHOD']==='POST'){
+    if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Sesión expirada');}
+    $action=(string)($_POST['accion']??'');
+    if(!(($tab==='recepcion'&&in_array($action,['recibir','asignar','devolver_solicitud'],true))||($tab==='supervisor'&&$action==='reasignar'))){http_response_code(403);exit('Acción no autorizada');}
+    cert_work_reception($conn,(int)($_POST['id']??0),$action,(int)($_POST['destino']??0),trim((string)($_POST['nota']??'')));
+    header('Location: panel.php?tab='.urlencode($tab).'&ok=1');exit;
+ }
+} catch(Throwable $e){error_log('Certificaciones: acción panel '.get_class($e));$error='No se pudo completar la operación. Verifique permisos, asignación y estado.';}
+try {
+ $from=' FROM solicitudes_certificaciones s JOIN usuarios u ON u.id=s.usuario_id LEFT JOIN cert_flujo f ON f.solicitud_id=s.id';
+ $where=" WHERE ($scope)";
+ if($q!==''){$like=$conn->real_escape_string('%'.$q.'%');$where.=" AND (u.nombre LIKE '$like' OR s.tipo_certificacion LIKE '$like' OR CAST(s.id AS CHAR) LIKE '$like')";}
+ if($estado!=='')$where.=" AND $stage='".$conn->real_escape_string($estado)."'";
+ $total=(int)$conn->query("SELECT COUNT(*) total".$from.$where)->fetch_assoc()['total'];
+ $page=min($page,max(1,(int)ceil($total/$per)));$offset=($page-1)*$per;
+ $rows=$conn->query("SELECT s.id,s.usuario_id,s.tipo_certificacion,s.fecha_solicitud,s.archivo_solicitud,s.archivo_pdf,s.estado,u.nombre,$stage AS etapa,f.analista_id".$from.$where." ORDER BY s.fecha_solicitud ".($tab==='mis'?'DESC':'ASC')." LIMIT $per OFFSET $offset")->fetch_all(MYSQLI_ASSOC);
+ if(in_array($tab,['recepcion','supervisor'],true)){
+ $a=$conn->query("SELECT a.employee_id,a.roles_json,u.nombre,(SELECT COUNT(*) FROM cert_flujo f JOIN solicitudes_certificaciones s ON s.id=f.solicitud_id WHERE f.analista_id=a.employee_id AND f.etapa='asignada' AND s.estado='pendiente') carga FROM cert_accesos a JOIN cert_identidades i ON i.employee_id=a.employee_id JOIN usuarios u ON u.id=i.usuario_id WHERE a.habilitado=1 AND u.activo=1 ORDER BY u.nombre");
+ while($r=$a->fetch_assoc())if(in_array('analista',(array)json_decode($r['roles_json'],true),true))$analistas[]=$r;
+ }
+}catch(Throwable $e){error_log('Certificaciones: consulta panel '.get_class($e));$error='No se pudo cargar la bandeja.';}
+include __DIR__.'/../../../header.php';
 ?>
-
+<style>
+.cert-panel{max-width:1240px;margin:auto;color:#25354a}.cert-panel .card{border:1px solid #dce4ed;border-radius:9px}.cert-panel .table{font-size:.86rem}.cert-panel .btn{font-size:.82rem}.cert-panel .nav-link{font-size:.88rem;padding:.5rem .8rem}.cert-panel .form-control,.cert-panel .form-select{font-size:.85rem}.cert-panel .table td{vertical-align:middle}.cert-panel details{min-width:170px}
+</style>
+<div class="container-fluid cert-panel py-3">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><div><h4 class="mb-1" style="color:#003366">Panel de Certificaciones</h4><small class="text-muted">Gestión y seguimiento de solicitudes institucionales</small></div><div class="d-flex gap-2"><a href="index.php" class="btn btn-sm btn-primary"><i class="fa-solid fa-plus me-1"></i> Nueva solicitud</a><?php if(($_SESSION['usuario_rol']??'')==='admin'):?><a href="../../../admin/cert_accesos.php" class="btn btn-sm btn-outline-secondary">Usuarios y accesos</a><?php endif;?></div></div>
+<ul class="nav nav-tabs mb-3"><?php foreach($tabs as $key=>$label):?><li class="nav-item"><a class="nav-link <?=$key===$tab?'active':''?>" href="?tab=<?=cp_e($key)?>"><?=cp_e($label)?></a></li><?php endforeach;?></ul>
+<?php if($error):?><div class="alert alert-warning py-2"><?=cp_e($error)?></div><?php elseif(isset($_GET['ok'])):?><div class="alert alert-success py-2">Movimiento registrado.</div><?php endif;?>
+<div class="card mb-3"><div class="card-body p-3"><form method="get" class="row g-2 align-items-end"><input type="hidden" name="tab" value="<?=cp_e($tab)?>"><div class="col-md-6"><label class="form-label small mb-1">Buscar</label><input name="q" value="<?=cp_e($q)?>" class="form-control form-control-sm" placeholder="Número, funcionario o certificación"></div><div class="col-md-4"><label class="form-label small mb-1">Estado</label><select name="estado" class="form-select form-select-sm"><option value="">Todos</option><?php foreach($labels as $key=>$label):?><option value="<?=cp_e($key)?>" <?=$estado===$key?'selected':''?>><?=cp_e($label)?></option><?php endforeach;?></select></div><div class="col-md-2 d-flex gap-2"><button class="btn btn-sm btn-primary">Filtrar</button><a class="btn btn-sm btn-outline-secondary" href="?tab=<?=cp_e($tab)?>">Limpiar</a></div></form></div></div>
+<div class="card"><div class="card-body p-2"><div class="px-2 py-2 small text-muted"><?=cp_e($tabs[$tab])?> · <?=$total?> solicitudes</div>
+<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0"><thead class="table-light"><tr><th>N.º</th><th>Funcionario / certificación</th><th>Fecha</th><th>Estado</th><th>Documento</th><th>Acción</th></tr></thead><tbody>
+<?php foreach($rows as $r):$stage=$r['etapa'];$id=(int)$r['id'];?>
+<tr><td><?=$id?></td><td><strong><?=cp_e($r['nombre'])?></strong><div class="small text-muted"><?=cp_e($r['tipo_certificacion'])?></div></td><td><?=cp_e($r['fecha_solicitud'])?></td><td><span class="badge text-bg-light"><?=cp_e($labels[$stage]??$stage)?></span></td><td><?php if($r['archivo_solicitud']):?><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>"><i class="fa-solid fa-file-pdf"></i> Ver</a><?php else:?>—<?php endif;?></td>
+<td>
+<?php if($tab==='recepcion'&&$stage==='pendiente'):?>
+<form method="post"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><button name="accion" value="recibir" class="btn btn-sm btn-primary">Recibir</button></form>
+<?php elseif(($tab==='recepcion'&&$stage==='recibida')||($tab==='supervisor'&&$stage==='asignada')):?>
+<details><summary class="small text-primary">Gestionar asignación</summary><form method="post" class="d-grid gap-1 mt-1"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><select name="destino" class="form-select form-select-sm" required><option value="">Analista</option><?php foreach($analistas as $a):?><option value="<?=(int)$a['employee_id']?>"><?=cp_e($a['nombre'])?> (<?=(int)$a['carga']?>)</option><?php endforeach;?></select><input name="nota" class="form-control form-control-sm" maxlength="1000" placeholder="Observación" <?=$tab==='supervisor'?'required':''?>><button class="btn btn-sm btn-primary" name="accion" value="<?=$tab==='supervisor'?'reasignar':'asignar'?>"><?=$tab==='supervisor'?'Reasignar':'Asignar'?></button></form>
+<?php if($tab==='recepcion'):?><form method="post" class="d-grid gap-1 mt-2"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><input name="nota" required maxlength="1000" class="form-control form-control-sm" placeholder="Motivo de devolución"><button name="accion" value="devolver_solicitud" class="btn btn-sm btn-outline-secondary">Devolver</button></form><?php endif;?></details>
+<?php elseif($tab==='mis'&&$r['archivo_pdf']&&in_array($r['estado'],['completada'],true)):?><a class="btn btn-sm btn-outline-success" href="documento.php?id=<?=$id?>&final=1">Certificación</a>
+<?php else:?><span class="text-muted small">—</span><?php endif;?>
+</td></tr>
+<?php endforeach;if(!$rows):?><tr><td colspan="6" class="text-center text-muted py-4">No hay solicitudes en esta bandeja.</td></tr><?php endif;?>
+</tbody></table></div>
+<div class="d-flex justify-content-between align-items-center p-2 small"><span>Página <?=$page?> de <?=max(1,(int)ceil($total/$per))?></span><div class="d-flex gap-1"><?php foreach(['Anterior'=>max(1,$page-1),'Siguiente'=>min(max(1,(int)ceil($total/$per)),$page+1)] as $label=>$p):?><a class="btn btn-sm btn-outline-secondary" href="?<?=cp_e(http_build_query(['tab'=>$tab,'q'=>$q,'estado'=>$estado,'page'=>$p]))?>"><?=cp_e($label)?></a><?php endforeach;?></div></div></div></div>
+</div>
+<?php include __DIR__.'/../../../footer.php';?>
