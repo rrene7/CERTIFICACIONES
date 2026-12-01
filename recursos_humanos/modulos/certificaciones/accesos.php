@@ -11,6 +11,10 @@ function cert_access_install(mysqli $db): void {
         roles_json TEXT NOT NULL, actualizado_por BIGINT UNSIGNED NOT NULL,
         actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $db->query("CREATE TABLE IF NOT EXISTS cert_identidades (
+        usuario_id BIGINT UNSIGNED PRIMARY KEY, employee_id BIGINT UNSIGNED NOT NULL UNIQUE,
+        vinculado_por BIGINT UNSIGNED NOT NULL, vinculado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $db->query("CREATE TABLE IF NOT EXISTS cert_accesos_auditoria (
         id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, employee_id BIGINT UNSIGNED NOT NULL,
         actor_id BIGINT UNSIGNED NOT NULL, anterior TEXT, nuevo TEXT NOT NULL,
@@ -42,4 +46,19 @@ function cert_workflow_rules(): array {
         'firmar'=>['firmante','firma','firmada'],
         'despachar'=>['revisor','firmada','despachada']
     ];
+}
+
+/** Identidad local transitoria; en el futuro se resolverá mediante SSO verificado. */
+function cert_actor(mysqli $db): ?array {
+    $uid=(int)($_SESSION['usuario_id']??0);
+    if (!$uid) return null;
+    $s=$db->prepare('SELECT i.employee_id FROM cert_identidades i JOIN usuarios u ON u.id=i.usuario_id WHERE i.usuario_id=? AND u.activo=1');
+    $s->bind_param('i',$uid);$s->execute();$r=$s->get_result()->fetch_assoc();$s->close();
+    if (!$r) return null;
+    $id=(int)$r['employee_id'];$a=cert_access_get($db,$id);
+    if (!$a['habilitado']) return null;
+    return ['usuario_id'=>$uid,'employee_id'=>$id,'roles'=>$a['roles']];
+}
+function cert_actor_has(?array $actor,string $role): bool {
+    return $actor!==null && in_array($role,$actor['roles'],true);
 }
