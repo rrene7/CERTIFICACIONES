@@ -29,22 +29,27 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !csrf_verify($_POST['csrf_token'] ?
     exit('CSRF token inválido');
 }
 
+require_once __DIR__.'/rrhh_peticionario.php';
+try { $peticionario = cert_rrhh_peticionario($conn); }
+catch (Throwable $e) { error_log('Certificaciones: consulta RRHH no disponible'); $peticionario = null; }
+if (!$peticionario) { http_response_code(403); exit('No se pudo verificar su vinculación con RRHH2029.'); }
+
 function capitalizar($texto) { return ucwords(mb_strtolower(trim($texto), 'UTF-8')); }
 
 $fecha            = $_POST['fecha'] ?? '';
 $lugar            = capitalizar($_POST['lugar'] ?? '');
 $tipo             = $_POST['tipo'] ?? '';
 $otros            = $_POST['otros'] ?? '';
-$nombre           = capitalizar($_POST['nombre'] ?? '');
-$cedula           = $_POST['cedula'] ?? '';
-$nss              = $_POST['nss'] ?? '';
-$rango            = capitalizar($_POST['rango'] ?? '');
-$posicion         = $_POST['posicion'] ?? '';
+$nombre = (string)($peticionario['nombre'] ?? '');
+$cedula = (string)($peticionario['cedula'] ?? '');
+$nss = (string)($peticionario['nss'] ?? '');
+$rango = (string)($peticionario['rango'] ?? '');
+$posicion = (string)($peticionario['posicion'] ?? '');
 $planilla         = $_POST['planilla'] ?? '';
-$estado           = $_POST['estado'] ?? '';
-$parentesco       = capitalizar($_POST['parentesco'] ?? '');
-$lugar_trabajo    = capitalizar($_POST['lugar_trabajo'] ?? '');
-$fecha_jubilacion = $_POST['fecha_jubilacion'] ?? '';
+$estado = (string)($peticionario['estado'] ?? '');
+$parentesco = '';
+$lugar_trabajo = (string)($peticionario['lugar_trabajo'] ?? '');
+$fecha_jubilacion = $estado === 'Jubilado' ? (string)($peticionario['fecha_jubilacion'] ?? '') : '';
 $telefono         = $_POST['telefono'] ?? '';
 $director         = "Director Nacional de Recursos Humanos\nE. S. D.";
 
@@ -150,7 +155,7 @@ foreach (['Activo','Jubilado','Inactivo','Q.E.P.D.','Parentesco'] as $i=>$op) {
 $y+=9;
 cert_field($pdf,15,$y,185,'Parentesco:',$parentesco,25);
 $y+=9;
-cert_field($pdf,15,$y,185,'Lugar actual de trabajo:',$lugar_trabajo,43);
+cert_field($pdf,15,$y,185,'Dirección, Zona o Servicio:',$lugar_trabajo,43);
 $y+=9;
 cert_field($pdf,15,$y,88,'Fecha de jubilación:',$fecha_jubilacion,38);
 cert_field($pdf,106,$y,94,'Teléfono localizable:',$telefono,39);
