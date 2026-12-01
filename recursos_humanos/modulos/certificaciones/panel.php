@@ -22,7 +22,7 @@ $q=mb_substr(trim((string)($_GET['q']??'')),0,100);$estado=(string)($_GET['estad
 if(!isset($labels[$estado]))$estado='';
 $page=max(1,min(100000,(int)($_GET['page']??1)));$per=20;
 $eid=(int)($actor['employee_id']??0);
-$stage="COALESCE(f.etapa,s.estado)";
+$stage="COALESCE(CONVERT(f.etapa USING utf8mb4) COLLATE utf8mb4_unicode_ci, CONVERT(s.estado USING utf8mb4) COLLATE utf8mb4_unicode_ci)";
 $scope=match($tab){
  'mis'=>"s.usuario_id=$uid",
  'recepcion'=>"s.estado='pendiente' AND $stage IN ('pendiente','recibida','subsanacion')",
@@ -50,11 +50,13 @@ try {
  $total=(int)$conn->query("SELECT COUNT(*) total".$from.$where)->fetch_assoc()['total'];
  $page=min($page,max(1,(int)ceil($total/$per)));$offset=($page-1)*$per;
  $rows=$conn->query("SELECT s.id,s.usuario_id,s.tipo_certificacion,s.fecha_solicitud,s.archivo_solicitud,s.archivo_pdf,s.estado,u.nombre,$stage AS etapa,f.analista_id".$from.$where." ORDER BY s.fecha_solicitud ".($tab==='mis'?'DESC':'ASC')." LIMIT $per OFFSET $offset")->fetch_all(MYSQLI_ASSOC);
+}catch(Throwable $e){error_log('Certificaciones: consulta panel ['.$tab.'] '.get_class($e).' codigo '.$e->getCode().': '.$e->getMessage());$error='No se pudo cargar la bandeja.';}
+try {
  if(in_array($tab,['recepcion','supervisor'],true)){
  $a=$conn->query("SELECT a.employee_id,a.roles_json,u.nombre,(SELECT COUNT(*) FROM cert_flujo f JOIN solicitudes_certificaciones s ON s.id=f.solicitud_id WHERE f.analista_id=a.employee_id AND f.etapa='asignada' AND s.estado='pendiente') carga FROM cert_accesos a JOIN cert_identidades i ON i.employee_id=a.employee_id JOIN usuarios u ON u.id=i.usuario_id WHERE a.habilitado=1 AND u.activo=1 ORDER BY u.nombre");
  while($r=$a->fetch_assoc())if(in_array('analista',(array)json_decode($r['roles_json'],true),true))$analistas[]=$r;
  }
-}catch(Throwable $e){error_log('Certificaciones: consulta panel '.get_class($e));$error='No se pudo cargar la bandeja.';}
+}catch(Throwable $e){error_log('Certificaciones: consulta analistas '.get_class($e).' codigo '.$e->getCode().': '.$e->getMessage());if(!$error)$error='No se pudo cargar el listado de analistas.';}
 include __DIR__.'/../../../header.php';
 ?>
 <style>
