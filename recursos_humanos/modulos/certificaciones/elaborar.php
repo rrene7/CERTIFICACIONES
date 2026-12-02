@@ -106,9 +106,9 @@ try {
     echo $bytes;exit;
  }
  $s=$conn->prepare('SELECT contenido,pdf,version FROM cert_borradores WHERE solicitud_id=?');$s->bind_param('i',$id);$s->execute();$draft=$s->get_result()->fetch_assoc();$s->close();
- $signerIdentity=null;$pinReady=false;$signaturePreview=null;$previewError='';
+ $signerIdentity=null;$pinReady=false;$signaturePreview=null;$previewError='';$testContext='';$draftHash='';$testSuccess=false;
  if($canSign){
-    require_once __DIR__.'/firma_pin.php';
+    require_once __DIR__.'/firma_autorizacion.php';
     try{
         cert_sign_install($conn);cert_pin_install($conn);
         $cfg=cert_sign_config($conn,$eid);
@@ -120,6 +120,8 @@ try {
         $signerIdentity['cargo']=$cfg['cargo'];
         if($draft&&$r['tipo_certificacion']==='Policía activo'&&substr_count($draft['contenido'],'Firmante institucional pendiente de asignación.')===1){
             $signaturePreview=cert_master_pdf($r,$draft['contenido'],$signerIdentity);
+            $draftHash=hash('sha256',$draft['pdf']);
+            $testContext=cert_sign_test_context($id,(int)$draft['version'],$draftHash,$draft['contenido'],$signerIdentity,$cfg);
         }
     }catch(Throwable $ex){$previewError='No se pudo preparar la vista del firmante. Verifique su configuración.';error_log('Certificaciones: vista firmante '.get_class($ex));}
  }
@@ -135,9 +137,17 @@ try {
  if($_SERVER['REQUEST_METHOD']==='POST'&&$canSign){
     if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
     try{
+       if(($_POST['accion']??'')==='probar_pin'){
+           if(!$pinReady||!$signaturePreview||$testContext===''||($_POST['autorizado']??'')!=='1')throw new DomainException('Revise el documento y confirme la prueba.');
+           if($structured&&$stale)throw new DomainException('El cálculo laboral no está actualizado. Devuelva al revisor.');
+           if(!hash_equals($testContext,(string)($_POST['contexto']??'')))throw new DomainException('La vista cambió. Recargue y revise nuevamente.');
+           $testSuccess=cert_sign_test($conn,$id,(int)($_POST['version']??0),(string)($_POST['hash_pdf']??''),$testContext,$snapshot,(string)($_POST['pin']??''),$signerIdentity,$cfg);
+           if(!$testSuccess)$error='PIN incorrecto. La prueba no fue autorizada.';
+       }else{
        if(($_POST['accion']??'')!=='devolver_firma')throw new DomainException('Acción de firma no disponible.');
        cert_work_sign_return($conn,$id,(int)($_POST['version']??0),(string)($_POST['nota']??''));
        header('Location: panel.php?tab=firmante&ok=1');exit;
+       }
     }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){error_log('Certificaciones: devolución firma '.get_class($e));$error='No se pudo registrar la devolución.';}
  }
  if($_SERVER['REQUEST_METHOD']==='POST'&&$canReview){
@@ -222,6 +232,7 @@ try {
 
 
 }catch(Throwable $e){error_log('Certificaciones: elaboración '.get_class($e));http_response_code(503);exit('Área de elaboración no disponible');}
+if($canSign)$certSensitivePage=true;
 include __DIR__.'/../../../header.php';
 ?>
 <div class="container py-3" style="max-width:1500px">
@@ -238,7 +249,18 @@ include __DIR__.'/../../../header.php';
 <div class="border rounded p-3 mb-3"><strong class="small">PIN personal de firma</strong><p class="small mb-2 <?=$pinReady?'text-success':'text-muted'?>"><?=$pinReady?'PIN configurado':'Configure su PIN personal'?></p><a class="btn btn-sm btn-outline-primary" href="configurar_mfa.php"><?=$pinReady?'Cambiar PIN':'Configurar PIN'?></a></div>
 <?php if($previewError):?><p class="small text-warning"><?=el_e($previewError)?></p><?php endif;?>
 <?php if($signaturePreview):?><p class="small text-muted">Vista preliminar con nombre, rango y cargo. No contiene firma ni sustituye el borrador aprobado.</p><a class="btn btn-sm btn-outline-secondary mb-2" href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener">Ver borrador aprobado original</a><?php endif;?>
-<div class="alert alert-secondary small">Emisión definitiva bloqueada hasta verificar la custodia de firmas y la autorización por documento.</div>
+<?php if($testSuccess):?><div class="alert alert-success small">PIN verificado y prueba auditada. No se ha firmado ni enviado el documento.</div><?php endif;?>
+<?php if($pinReady&&$testContext!==''):?>
+<form method="post" class="border rounded p-3 mb-3" autocomplete="off"><?=csrf_input()?>
+<input type="hidden" name="version" value="<?=(int)$draft['version']?>">
+<input type="hidden" name="hash_pdf" value="<?=el_e($draftHash)?>">
+<input type="hidden" name="contexto" value="<?=el_e($testContext)?>">
+<label class="form-label small fw-semibold" for="firma-pin">PIN personal</label>
+<input id="firma-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6,8}" maxlength="8" required autocomplete="off" class="form-control form-control-sm mb-2">
+<label class="form-check small mb-3"><input class="form-check-input" type="checkbox" name="autorizado" value="1" required> He revisado este documento y autorizo la prueba de PIN.</label>
+<button class="btn btn-primary btn-sm w-100" name="accion" value="probar_pin">Verificar PIN del documento</button>
+</form><?php endif;?>
+<p class="small text-muted">Modo de prueba: no incorpora firmas reales ni cambia la etapa. La emisión definitiva requiere verificar la custodia de firmas.</p>
 <hr><form method="post"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)$draft['version']?>">
 <label class="form-label small">Observaciones para el revisor</label><textarea name="nota" class="form-control form-control-sm mb-2" rows="3" maxlength="1000" required placeholder="Indique las correcciones necesarias"></textarea>
 <button name="accion" value="devolver_firma" class="btn btn-sm btn-outline-secondary w-100">Devolver al revisor</button></form>
@@ -268,7 +290,7 @@ include __DIR__.'/../../../header.php';
 <div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$draft):?><button id="cert-send" name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
 </form><?php endif;?>
 <hr><details <?=$canEdit&&($history[0]['accion']??'')==='corregir'?'open':''?>><summary class="small fw-semibold">Historial de la solicitud</summary>
-<?php $actions=['devolver_firma'=>'Devuelto al revisor por firmante','corregir'=>'Devuelto al analista','remitir_firma'=>'Aprobado y enviado a firma','guardar_borrador'=>'Borrador guardado','elaborar'=>'Enviado a revisión'];foreach($history as $h):?><div class="small border-bottom py-2"><strong><?=el_e($actions[$h['accion']]??$h['accion'])?></strong><div><?=el_e($actorNames[(int)$h['actor_id']]??('Funcionario #'.$h['actor_id']))?> · <?=el_e($h['fecha'])?></div><?php if(trim($h['observacion'])!==''):?><div style="white-space:pre-wrap"><?=el_e($h['observacion'])?></div><?php endif;?></div><?php endforeach;?></details></div></div></div></div></div>
+<?php $actions=['prueba_pin_correcta'=>'Prueba de PIN correcta (sin emisión)','prueba_pin_fallida'=>'Prueba de PIN rechazada','devolver_firma'=>'Devuelto al revisor por firmante','corregir'=>'Devuelto al analista','remitir_firma'=>'Aprobado y enviado a firma','guardar_borrador'=>'Borrador guardado','elaborar'=>'Enviado a revisión'];foreach($history as $h):?><div class="small border-bottom py-2"><strong><?=el_e($actions[$h['accion']]??$h['accion'])?></strong><div><?=el_e($actorNames[(int)$h['actor_id']]??('Funcionario #'.$h['actor_id']))?> · <?=el_e($h['fecha'])?></div><?php if(trim($h['observacion'])!==''):?><div style="white-space:pre-wrap"><?=el_e($h['observacion'])?></div><?php endif;?></div><?php endforeach;?></details></div></div></div></div></div>
 <div class="col-lg-8">
 <div class="card shadow-sm"><div class="card-header bg-primary text-white d-flex align-items-center justify-content-between flex-wrap gap-2"><span><i class="fa-solid fa-file-pdf me-2"></i>Vista previa del documento</span><span class="small" id="cert-preview-status" role="status" aria-live="polite"><?= $canEdit?'Preparando vista previa':'Borrador guardado' ?></span></div>
 <div class="card-body p-2" style="background:#e9edf2">
