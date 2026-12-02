@@ -164,6 +164,12 @@ $titulo='Firmantes institucionales';ob_start();
 .fs-panel .fs-delete summary{list-style:none;cursor:pointer}
 .fs-panel .fs-delete summary::-webkit-details-marker{display:none}
 @media(max-width:700px){.fs-panel .fs-fields{grid-template-columns:1fr}.fs-panel .fs-head{flex-wrap:wrap}.fs-panel .fs-status{margin-left:0}.fs-panel .fs-foot{align-items:flex-start}.fs-panel .fs-body,.fs-panel .fs-head,.fs-panel .fs-foot{padding:12px}}
+.fs-panel .fs-person>summary{cursor:pointer;list-style:none}
+.fs-panel .fs-person>summary::-webkit-details-marker{display:none}
+.fs-panel .fs-person:not([open])>summary{border-bottom:0}
+.fs-panel .fs-person>summary:hover{background:#edf3f9}
+.fs-panel .fs-person .fs-chevron{flex-shrink:0;transition:transform .15s;color:#52677d}
+.fs-panel .fs-person[open]>summary .fs-chevron{transform:rotate(180deg)}
 </style>
 <div class="container py-3 fs-panel">
 <div class="fs-toolbar"><div><div class="fw-bold" style="font-size:17px">Administración de firmas</div><div class="small text-muted">Registro, control y trazabilidad institucional.</div></div><a class="btn btn-sm btn-outline-secondary" href="dashboard.php">Volver</a></div>
@@ -172,12 +178,12 @@ $titulo='Firmantes institucionales';ob_start();
 <div class="fs-card fs-body mb-3"><form method="get" class="fs-search"><input class="form-control form-control-sm" name="q" aria-label="Buscar funcionario" value="<?=fs_e($q)?>" placeholder="Nombre o posición"><button class="btn btn-sm btn-primary px-3">Buscar funcionario</button><?php if($q!==''):?><a class="btn btn-sm btn-outline-secondary" href="cert_firmantes.php">Ver registradas</a><?php endif;?></form><div class="fs-hint">Busque un funcionario habilitado como firmante para registrar o actualizar su firma.</div></div>
 <div class="fs-section"><strong><?=$q!==''?'Resultados de búsqueda':'Firmas registradas'?></strong><span class="small text-muted"><?=$q===''?$total.' en total':''?></span></div>
 <?php foreach($rows as $r):if(!isset($rrhh[(int)$r['employee_id']]))continue;if($q!==''&&stripos((string)$r['nombre'],$q)===false&&(string)$r['posicion']!==$q)continue;$eid=(int)$r['employee_id'];$cfg=cert_sign_config($conn,$eid);if(!$cfg&&$q==='')continue;$shown++;$cargoRRHH=trim((string)($rrhh[$eid]['cargo']??''));?>
-<article class="fs-card mb-3">
-<div class="fs-head">
+<details class="fs-card fs-person mb-3" <?=$cfg?'':'open'?>>
+<summary class="fs-head">
 <div class="fs-avatar" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></svg></div>
 <div class="flex-grow-1"><strong><?=fs_e($r['nombre'])?></strong><div class="small text-muted"><?=fs_e($rrhh[$eid]['rango']??'')?> · Posición <?=fs_e($r['posicion'])?></div></div>
-<span class="fs-status <?=$cfg?(!empty($cfg['habilitado'])?'fs-active':'fs-inactive'):''?>"><?=$cfg?(!empty($cfg['habilitado'])?'Activa':'Desactivada'):'Sin firma'?></span>
-</div>
+<span class="fs-status <?=$cfg?(!empty($cfg['habilitado'])?'fs-active':'fs-inactive'):''?>"><?=$cfg?(!empty($cfg['habilitado'])?'Activa':'Desactivada'):'Sin firma'?></span><svg class="fs-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+</summary>
 <form id="fs-save-<?=$eid?>" method="post" enctype="multipart/form-data" class="fs-body mb-0">
 <?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>">
 <div class="fs-fields">
@@ -197,7 +203,7 @@ $titulo='Firmantes institucionales';ob_start();
 </div>
 <button type="submit" form="fs-save-<?=$eid?>" class="btn btn-sm btn-primary px-4">Guardar</button>
 </div>
-</article>
+</details>
 <?php endforeach;?>
 <?php foreach($registered as $reg):$eid=(int)$reg['employee_id'];if(isset($rrhh[$eid]))continue;if($q!=='')continue;$shown++;?>
 <div class="border rounded p-3 mb-3"><strong>Firma registrada · ID interno <?=$eid?></strong><div class="small"><?=fs_e($reg['cargo'])?> · <?=$reg['habilitado']?'Activa':'Desactivada'?> · Funcionario no disponible en el directorio actual</div>
