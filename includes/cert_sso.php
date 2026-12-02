@@ -12,6 +12,7 @@ function cert_institutional_user(): ?array {
     $cookie=$_COOKIE['RRHH2029SESSID']??'';
     if(!is_string($cookie)||!preg_match('/^[a-zA-Z0-9,-]{16,256}$/D',$cookie))return null;
     $oldName=session_name();$oldId=session_id();$oldSession=$_SESSION??[];
+    $oldCookies=ini_get('session.use_cookies');$oldStrict=ini_get('session.use_strict_mode');
     $loader=static function(string $class)use($root):void{
         if(!str_starts_with($class,'App\\'))return;
         $path=$root.'/app/'.str_replace('\\','/',substr($class,4)).'.php';
@@ -29,6 +30,7 @@ function cert_institutional_user(): ?array {
     }finally{
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
         $_SESSION=$oldSession;session_id($oldId);session_name($oldName);
+        ini_set('session.use_cookies',(string)$oldCookies);ini_set('session.use_strict_mode',(string)$oldStrict);
         spl_autoload_unregister($loader);
     }
 }
