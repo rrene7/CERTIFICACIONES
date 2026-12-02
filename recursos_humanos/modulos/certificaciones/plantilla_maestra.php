@@ -5,6 +5,7 @@ declare(strict_types=1);
  * Instalar únicamente marca_agua.png y pie.png; nunca el QR del ejemplo.
  */
 class CertInstitutionalDraft extends FPDF {
+    public bool $finalSigned=false;
     public function Header() {
         $dir=__DIR__.'/assets/plantilla';
         foreach(['marca_agua.png','pie.png'] as $file) {
@@ -18,7 +19,7 @@ class CertInstitutionalDraft extends FPDF {
     }
     public function Footer() {
         $this->SetY(-28);$this->SetFont('Arial','B',8);$this->SetTextColor(100,100,100);
-        $this->Cell(0,5,cert_master_text('BORRADOR — PENDIENTE DE VALIDACIÓN Y FIRMA'),0,1,'C');
+        if(!$this->finalSigned)$this->Cell(0,5,cert_master_text('BORRADOR — PENDIENTE DE VALIDACIÓN Y FIRMA'),0,1,'C');
         $this->Image(__DIR__.'/assets/plantilla/pie.png',10,257,195.9,16.95);
     }
 }
@@ -27,12 +28,13 @@ function cert_master_text(string $value): string {
     if($s===false)throw new DomainException('Texto no compatible con PDF');
     return $s;
 }
-function cert_master_pdf(array $r,string $body,?array $signer=null): string {
+function cert_master_pdf(array $r,string $body,?array $signer=null,?string $signaturePath=null): string {
     $reference='';
     if(preg_match('~^\[\[REF:([A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4})\]\]\n\n~',$body,$m)){
         $reference=$m[1];$body=substr($body,strlen($m[0]));
     }
     $p=new CertInstitutionalDraft('P','mm','Letter');
+    $p->finalSigned=$signaturePath!==null;
     $p->SetMargins(10,21,10);$p->SetAutoPageBreak(true,32);$p->AddPage();
     $p->SetFont('Arial','',11);
     $now=new DateTimeImmutable('now',new DateTimeZone('America/Panama'));
@@ -51,6 +53,12 @@ function cert_master_pdf(array $r,string $body,?array $signer=null): string {
         if($line==='')continue;
         if(mb_strtolower($line,'UTF-8')==='atentamente,')$p->Ln(9);
         if($signer!==null&&$line==='Firmante institucional pendiente de asignación.'){
+            if($signaturePath!==null){
+                $info=getimagesize($signaturePath);
+                if(!$info||$info[2]!==IMAGETYPE_PNG||$info[0]<1||$info[1]<1)throw new DomainException('Imagen de firma inválida.');
+                $w=min(55,14*$info[0]/$info[1]);$h=$w*$info[1]/$info[0];
+                $p->Image($signaturePath,(215.9-$w)/2,$p->GetY()+(15-$h)/2,$w,$h,'PNG');
+            }
             $p->Ln(15);
             $p->SetFont('Arial','B',11);$p->MultiCell(0,5.4,cert_master_text($signer['nombre']),0,'C');
             $p->SetFont('Arial','',11);$p->MultiCell(0,5.4,cert_master_text($signer['rango']),0,'C');
