@@ -84,7 +84,7 @@ try {
         return $prefix.$content;
     }
     $reason=trim((string)($post['motivo']??''));
-    $initials=mb_strtoupper(trim((string)($post['iniciales']??'')),'UTF-8');
+    $initials=trim((string)($post['iniciales']??''));
     if(mb_strlen($reason)>300||preg_match('/[\r\n{}]/u',$reason)||mb_strlen($initials)>40||!preg_match('~^[\p{L}/ .-]*$~u',$initials))throw new DomainException('Revise el motivo y las iniciales.');
     $body=str_replace('{{tipo_tramite}}',$reason!==''?$reason:'{{tipo_tramite}}',(string)$initial);
     return $prefix.$body."\n\nAtentamente,\n\nFirmante institucional pendiente de asignación.\n\nIniciales de control: ".($initials!==''?$initials:'{{iniciales}}');
@@ -216,7 +216,7 @@ include __DIR__.'/../../../header.php';
  const endpoint=new URL(location.pathname,location.origin);
  endpoint.searchParams.set('id',<?= (int)$id ?>);endpoint.searchParams.set('preview','1');
  let timer, controller, seq=0, url=null, ready=false;
- const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim().toUpperCase()===savedFields[1]):input.value.trim()===saved);
+ const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim()===savedFields[1]):input.value.trim()===saved);
  const sync=()=>{if(send)send.disabled=!ready||!validated||!checked.checked||saved===null||(structured&&stale)||!same();};
  function invalidate(){
    clearTimeout(timer);if(controller)controller.abort();seq++;ready=false;sync();
