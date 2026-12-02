@@ -19,8 +19,22 @@
         &copy; <?php echo date("Y"); ?> | Policía Nacional de Panamá — Todos los derechos reservados
     </div>
 </footer>
+<?php if(empty($certSensitivePage)):?>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/js/all.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<?php else:?>
+<script>
+(function(){
+ const toggle=document.querySelector('.navbar-toggler'),nav=document.getElementById('topNav');
+ if(toggle&&nav)toggle.addEventListener('click',()=>toggle.setAttribute('aria-expanded',String(nav.classList.toggle('show'))));
+ const dropdown=document.getElementById('configDropdown'),menu=dropdown&&dropdown.nextElementSibling;
+ if(dropdown&&menu){
+ dropdown.addEventListener('click',e=>{e.preventDefault();dropdown.setAttribute('aria-expanded',String(menu.classList.toggle('show')));});
+ document.addEventListener('click',e=>{if(!dropdown.contains(e.target)&&!menu.contains(e.target)){menu.classList.remove('show');dropdown.setAttribute('aria-expanded','false');}});
+ }
+})();
+</script>
+<?php endif;?>
 <a id="btn-float-inicio" href="/rendicion_cuentas/login.php" class="btn btn-primary rounded-circle d-md-none d-print-none" title="Inicio" style="position:fixed;bottom:16px;right:16px;width:56px;height:56px;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.3);z-index:1080;"><i class="fa-solid fa-house"></i></a>
 </body>
 </html>
