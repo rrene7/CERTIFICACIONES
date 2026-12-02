@@ -7,7 +7,7 @@ function cert_rrhh_config(): array {
     $path = getenv('CERT_RRHH_CONFIG') ?: 'C:/certificaciones_privado/rrhh_rendicion.local.php';
     if (!is_file($path)) throw new RuntimeException('Configuración RRHH pendiente');
     $cfg = require $path;
-    if (!is_array($cfg) || empty($cfg['user']) || !isset($cfg['password'], $cfg['links']) || !is_array($cfg['links'])) {
+    if (!is_array($cfg) || empty($cfg['user']) || !isset($cfg['password'])) {
         throw new RuntimeException('Configuración RRHH inválida');
     }
     return $cfg;
@@ -17,9 +17,12 @@ function cert_rrhh_peticionario(mysqli $conn): ?array {
     $uid = (int)($_SESSION['usuario_id'] ?? 0);
     if (!$uid) return null;
     $cfg = cert_rrhh_config();
-    // Vinculación administrada localmente: ID de usuario => posición.
-    $pos = filter_var($cfg['links'][$uid] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-    if (!$pos) return null;
+    require_once __DIR__.'/accesos.php';
+    cert_access_install($conn);
+    $actor=cert_actor($conn);
+    $eid=(int)($actor['employee_id']??0);
+    if(!$eid || !cert_actor_has($actor,'solicitante'))return null;
+    if(($_SESSION['cert_auth_source']??'')==='rrhh2029' && (int)($_SESSION['cert_employee_id']??0)!==$eid)return null;
     $st = $conn->prepare('SELECT id FROM usuarios WHERE id=? AND activo=1 LIMIT 1');
     $st->bind_param('i',$uid);
     $st->execute();
@@ -39,8 +42,8 @@ function cert_rrhh_peticionario(mysqli $conn): ?array {
         e.phone_primary_external AS telefono
         FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id
         LEFT JOIN statuses s ON s.id=e.status_id
-        WHERE e.legacy_position=? AND e.is_position_placeholder=0 LIMIT 1");
-    $q->execute([$pos]);
+        WHERE e.id=? AND e.is_position_placeholder=0 LIMIT 1");
+    $q->execute([$eid]);
     $row=$q->fetch();
     if (!$row || (int)$row['is_vacant']===1) return null;
     $q->closeCursor();
