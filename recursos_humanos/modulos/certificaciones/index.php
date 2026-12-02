@@ -3,6 +3,7 @@ include __DIR__ . '/../../../includes/check_auth.php';
 require_once __DIR__ . '/../../../includes/security.php';
 require_once __DIR__ . '/../../../db.php';
 require_once __DIR__.'/rrhh_peticionario.php';
+require_once __DIR__.'/catalogo.php';
 header('Cache-Control: private, no-store');
 $peticionario = null;
 try { $peticionario = cert_rrhh_peticionario($conn); }
@@ -51,13 +52,14 @@ include __DIR__ . '/../../../header.php';
             <label class="form-label">Tipo de Certificación Solicitada</label>
             <select id="cert-tipo" name="tipo" class="form-select" required>
               <option value="">Seleccione...</option>
-              <option value="Pago de Vacaciones Acumuladas">Pago de Vacaciones Acumuladas</option>
-              <option value="Copias Autenticadas">Copias Autenticadas</option>
-              <option value="Hoja Mecanizada">Hoja Mecanizada</option>
-              <option value="Copias de Formato de Evaluación">Copias de Formato de Evaluación</option>
-              <option value="Certificación de Puntajes de Evaluación">Certificación de Puntajes de Evaluación</option>
-              <option value="Certificación de Tiempos de Labores (Acciones de Personal)">Certificación de Tiempos de Labores (Acciones de Personal)</option>
-            <option value="Otros">Otros</option>
+              <?php foreach (cert_catalogo_grupos() as $grupo => $tipos): ?>
+              <optgroup label="<?= htmlspecialchars($grupo, ENT_QUOTES, 'UTF-8') ?>">
+                <?php foreach ($tipos as $opcion): ?>
+                  <option value="<?= htmlspecialchars($opcion, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($opcion, ENT_QUOTES, 'UTF-8') ?></option>
+                <?php endforeach; ?>
+              </optgroup>
+              <?php endforeach; ?>
+              <option value="Otros">Otros</option>
             </select>
           </div>
           <div class="mt-2" id="cert-otro-wrap" hidden>
