@@ -33,7 +33,16 @@ function cert_master_pdf(array $r,string $body): string {
     $p->SetFont('Arial','',11);
     $p->Cell(0,5,cert_master_text('Panamá, '.(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('d/m/Y')),0,1,'R');
     $p->Cell(0,5,cert_master_text('Sin consecutivo oficial · Solicitud N.º '.$r['id']),0,1,'R');
-    $p->Ln(8);$p->SetFont('Arial','B',12);
+    $p->Ln(6);
+    $person=$r['persona']??null;
+    if($person){
+        $p->MultiCell(0,5,cert_master_text(trim($person['rango'].' '.$person['nombre'])),0,'L');
+        $p->MultiCell(0,5,cert_master_text((string)$person['dependencia']),0,'L');
+        $p->Cell(0,5,cert_master_text('Posición: '.$person['posicion']),0,1,'L');
+    }else{
+        $p->Cell(0,5,cert_master_text('Identidad pendiente de verificación en RRHH2029'),0,1,'L');
+    }
+    $p->Ln(5);$p->SetFont('Arial','B',12);
     $p->MultiCell(0,6,cert_master_text($r['tipo_certificacion']),0,'C');
     $p->Ln(5);$p->SetFont('Arial','',11);
     $p->MultiCell(0,5.8,cert_master_text($body),0,'J');
