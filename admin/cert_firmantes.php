@@ -18,9 +18,13 @@ try{
         $pdo=cert_directory_db();
         foreach(array_chunk(array_column($rows,'employee_id'),200) as $ids){
             $marks=implode(',',array_fill(0,count($ids),'?'));
-            $qf=$pdo->prepare("SELECT e.id,e.external_position_name AS cargo,r.name AS rango FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id WHERE e.id IN ($marks)");
+            $qf=$pdo->prepare("SELECT e.id, NULLIF(TRIM(a.assignment_detail),'') AS cargo,r.name AS rango FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id LEFT JOIN v_employee_current_assignment a ON a.employee_id=e.id AND a.assignment_type='principal' WHERE e.id IN ($marks)");
             $qf->execute($ids);
-            foreach($qf->fetchAll(PDO::FETCH_ASSOC) as $person)$rrhh[(int)$person['id']]=$person;
+            foreach($qf->fetchAll(PDO::FETCH_ASSOC) as $person){
+                $key=(int)$person['id'];
+                if(isset($rrhh[$key])&&$rrhh[$key]['cargo']!==$person['cargo'])throw new DomainException('Existen asignaciones principales incompatibles. Verifique RRHH2029 antes de configurar firmantes.');
+                $rrhh[$key]=$person;
+            }
         }
     }
     if($_SERVER['REQUEST_METHOD']==='POST'){
@@ -28,6 +32,7 @@ try{
         $eid=(int)($_POST['employee_id']??0);
         $a=cert_access_get($conn,$eid);
         if(!$a['habilitado']||!in_array('firmante',$a['roles'],true)||!cert_directory_role_eligible($eid))throw new DomainException('Firmante no habilitado en RRHH.');
+        if(!isset($rrhh[$eid]))throw new DomainException('No se pudo verificar la asignación vigente en RRHH2029.');
         $cargoRRHH=trim((string)($rrhh[$eid]['cargo']??''));
         $cargo=$cargoRRHH!==''?$cargoRRHH:trim((string)($_POST['cargo']??''));
         if($cargo===''||mb_strlen($cargo)>180||preg_match('/[\r\n{}]/u',$cargo))throw new DomainException('Ingrese el cargo autorizado.');
@@ -56,12 +61,12 @@ $titulo='Firmantes institucionales';ob_start();
 <div class="d-flex justify-content-between align-items-center mb-3"><div><h5 class="text-primary">Firmantes institucionales</h5><small class="text-muted">Registro administrativo. No autoriza por sí solo la emisión de documentos.</small></div><a class="btn btn-sm btn-outline-secondary" href="dashboard.php">Volver</a></div>
 <?php if($error):?><div class="alert alert-warning"><?=fs_e($error)?></div><?php elseif(isset($_GET['guardado'])):?><div class="alert alert-success">Configuración guardada.</div><?php endif;?>
 <form method="get" class="d-flex gap-2 mb-3"><input class="form-control form-control-sm" name="q" value="<?=fs_e($q)?>" placeholder="Buscar por posición o nombre"><button class="btn btn-sm btn-primary">Buscar</button></form>
-<?php foreach($rows as $r):if($q!==''&&stripos((string)$r['nombre'],$q)===false&&(string)$r['posicion']!==$q)continue;$eid=(int)$r['employee_id'];$cfg=cert_sign_config($conn,$eid);$cargoRRHH=trim((string)($rrhh[$eid]['cargo']??''));?>
+<?php foreach($rows as $r):if(!isset($rrhh[(int)$r['employee_id']]))continue;if($q!==''&&stripos((string)$r['nombre'],$q)===false&&(string)$r['posicion']!==$q)continue;$eid=(int)$r['employee_id'];$cfg=cert_sign_config($conn,$eid);$cargoRRHH=trim((string)($rrhh[$eid]['cargo']??''));?>
 <form method="post" enctype="multipart/form-data" class="card mb-3"><div class="card-body">
 <?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>">
 <strong><?=fs_e($r['nombre'])?></strong><div class="small text-muted"><?=fs_e($rrhh[$eid]['rango']??'')?> · Posición <?=fs_e($r['posicion'])?></div>
 <label class="form-label small mt-2">Cargo institucional autorizado</label><input class="form-control form-control-sm" name="cargo" required maxlength="180" value="<?=fs_e($cargoRRHH!==''?$cargoRRHH:($cfg['cargo']??''))?>" <?=$cargoRRHH!==''?'readonly':''?>>
-<small class="text-muted d-block"><?=$cargoRRHH!==''?'Cargo registrado en RRHH2029. Verifique que corresponda al cargo autorizado.':'Sin cargo registrado en RRHH2029. Puede escribir el cargo autorizado.'?></small>
+<small class="text-muted d-block"><?=$cargoRRHH!==''?'Cargo de la asignación principal vigente en RRHH2029.':'La asignación principal no indica cargo. Puede registrar el cargo autorizado manualmente.'?></small>
 <label class="form-label small mt-2">Firma PNG (máximo 2 MB)</label><input type="file" name="firma" accept="image/png" class="form-control form-control-sm" <?=$cfg?'':'required'?>>
 <p class="small text-muted mt-1"><?=$cfg?'Existe una imagen registrada. No se expone su archivo.':'Sin imagen registrada.'?></p>
 <label class="form-check small"><input type="checkbox" name="habilitado" class="form-check-input" <?=$cfg&&!empty($cfg['habilitado'])?'checked':''?>> Habilitar configuración</label>
