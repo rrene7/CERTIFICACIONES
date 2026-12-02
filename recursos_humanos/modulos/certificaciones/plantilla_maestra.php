@@ -28,11 +28,17 @@ function cert_master_text(string $value): string {
     return $s;
 }
 function cert_master_pdf(array $r,string $body): string {
+    $reference='';
+    if(preg_match('~^\[\[REF:([A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4})\]\]\n\n~',$body,$m)){
+        $reference=$m[1];$body=substr($body,strlen($m[0]));
+    }
     $p=new CertInstitutionalDraft('P','mm','Letter');
     $p->SetMargins(10,21,10);$p->SetAutoPageBreak(true,32);$p->AddPage();
     $p->SetFont('Arial','',11);
-    $p->Cell(0,5,cert_master_text('Panamá, '.(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('d/m/Y')),0,1,'R');
-    $p->Cell(0,5,cert_master_text('Sin consecutivo oficial · Solicitud N.º '.$r['id']),0,1,'R');
+    $now=new DateTimeImmutable('now',new DateTimeZone('America/Panama'));
+    $months=[1=>'enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+    $p->Cell(0,5,cert_master_text('Panamá, '.$now->format('j').' de '.$months[(int)$now->format('n')].' de '.$now->format('Y')),0,1,'R');
+    $p->Cell(0,5,cert_master_text($reference!==''?$reference:'DIRECCIÓN/DEP-___/'.$now->format('Y')),0,1,'R');
     $p->Ln(9);
     $corporativa=in_array($r['tipo_certificacion'],['Policía activo','Policía inactivo','MNJ activo','MNJ inactivo','SIACAP','Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true);
     if($r['tipo_certificacion']==='SIACAP'){
@@ -43,13 +49,23 @@ function cert_master_pdf(array $r,string $body): string {
     foreach(preg_split('/\R{2,}/u',trim($body)) as $paragraph){
         $line=trim($paragraph);
         if($line==='')continue;
+        if(mb_strtolower($line,'UTF-8')==='atentamente,')$p->Ln(9);
+        if(str_starts_with($line,'Firmante institucional'))$p->Ln(15);
+        if(str_starts_with($line,'Iniciales de control:')){
+            $p->Ln(4);$p->SetFont('Arial','',8);
+            $p->MultiCell(0,4,cert_master_text('Iniciales de control: '.mb_strtoupper(trim(substr($line,strlen('Iniciales de control:'))),'UTF-8')),0,'L');
+            $p->Ln(3);continue;
+        }
         $center=in_array(mb_strtoupper($line,'UTF-8'),['A QUIEN CONCIERNE:','CERTIFICA:'],true);
         $p->SetFont('Arial',$center?'B':'',11);
         $p->MultiCell(0,5.4,cert_master_text($line),0,$center?'C':'J');
         $p->Ln(3);
     }
-    $p->Ln(7);
-    $p->SetFont('Arial','',10);$p->MultiCell(0,5,cert_master_text('Pendiente de revisión y firma institucional.'),0,'L');
+    if($corporativa){
+        if($p->GetY()>235)throw new DomainException('El contenido invade el espacio de vigencia. Reduzca el texto.');
+        $p->SetY(235);$p->SetFont('Arial','I',8);
+        $p->Cell(0,5,cert_master_text('ESTE DOCUMENTO TIENE VIGENCIA POR TREINTA (30) DÍAS A PARTIR DE LA FECHA.'),0,1,'C');
+    }
     if($p->PageNo()!==1)throw new DomainException('El documento excede una página carta. Reduzca el contenido.');
     return $p->Output('S');
 }
