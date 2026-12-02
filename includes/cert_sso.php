@@ -7,10 +7,11 @@ require_once __DIR__.'/../recursos_humanos/modulos/certificaciones/accesos.php';
 function cert_institutional_user(): ?array {
     if(session_status()===PHP_SESSION_ACTIVE) throw new RuntimeException('Cerrar sesión local antes de consultar RRHH');
     $root=getenv('CERT_RRHH_ROOT') ?: dirname(__DIR__,2).'/rrhh2029';
+    if(!is_file($root.'/config/app.php'))throw new RuntimeException('RRHH no disponible');
     $cfg=require $root.'/config/app.php';
     $cookie=$_COOKIE['RRHH2029SESSID']??'';
     if(!is_string($cookie)||!preg_match('/^[a-zA-Z0-9,-]{16,256}$/D',$cookie))return null;
-    $oldName=session_name();$oldId=session_id();
+    $oldName=session_name();$oldId=session_id();$oldSession=$_SESSION??[];
     $loader=static function(string $class)use($root):void{
         if(!str_starts_with($class,'App\\'))return;
         $path=$root.'/app/'.str_replace('\\','/',substr($class,4)).'.php';
@@ -27,7 +28,7 @@ function cert_institutional_user(): ?array {
         return is_array($u)&&(int)($u['employee_id']??0)>0?$u:null;
     }finally{
         if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
-        $_SESSION=[];session_id($oldId);session_name($oldName);
+        $_SESSION=$oldSession;session_id($oldId);session_name($oldName);
         spl_autoload_unregister($loader);
     }
 }
@@ -56,4 +57,27 @@ function cert_sso_reference(mysqli $db,array $u): int {
       }
       $db->commit();return $uid;
     }catch(Throwable $e){$db->rollback();throw $e;}
+}
+
+/** No promover roles históricos ni confiar en la identidad enviada por el cliente. */
+function cert_sso_access(mysqli $db,array $u,int $uid): bool {
+    $eid=(int)$u['employee_id'];
+    $a=cert_access_get($db,$eid);
+    if(!$a['habilitado']||!$a['roles'])return false;
+    $s=$db->prepare('SELECT i.usuario_id FROM cert_identidades i JOIN usuarios u ON u.id=i.usuario_id WHERE i.employee_id=? AND i.usuario_id=? AND u.activo=1');
+    $s->bind_param('ii',$eid,$uid);$s->execute();$ok=(bool)$s->get_result()->fetch_assoc();$s->close();return $ok;
+}
+function cert_sso_revalidate(): bool {
+    if(($_SESSION['cert_auth_source']??'')!=='rrhh2029')return true;
+    $uid=(int)($_SESSION['usuario_id']??0);$eid=(int)($_SESSION['cert_employee_id']??0);$rid=(int)($_SESSION['cert_rrhh_user_id']??0);
+    $localId=session_id();session_write_close();
+    try{
+        $u=cert_institutional_user();
+        if(!$u||(int)$u['id']!==$rid||(int)$u['employee_id']!==$eid)return false;
+        // db.php is included in this scope if not yet loaded.
+        global $conn;
+        if(!($conn instanceof mysqli))require __DIR__.'/../db.php';
+        return cert_sso_access($conn,$u,$uid);
+    }catch(Throwable $e){error_log('Cert SSO revalidation: '.get_class($e));return false;}
+    finally{session_id($localId);session_start();}
 }
