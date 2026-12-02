@@ -10,7 +10,7 @@ $s->bind_param('i',$uid);$s->execute();$ok=$s->get_result()->fetch_assoc();$s->c
 if(!$ok){http_response_code(403);exit('Acceso denegado');}
 header('Cache-Control: private, no-store');
 function fs_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
-$error='';$rows=[];$rrhh=[];$q=trim((string)($_GET['q']??''));
+$error='';$rows=[];$rrhh=[];$cargoUnavailable=false;$q=trim((string)($_GET['q']??''));
 try{
     cert_sign_install($conn);
     $rows=cert_directory_role($conn,'firmante');
@@ -18,12 +18,25 @@ try{
         $pdo=cert_directory_db();
         foreach(array_chunk(array_column($rows,'employee_id'),200) as $ids){
             $marks=implode(',',array_fill(0,count($ids),'?'));
-            $qf=$pdo->prepare("SELECT e.id, NULLIF(TRIM(a.assignment_detail),'') AS cargo,r.name AS rango FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id LEFT JOIN v_employee_current_assignment a ON a.employee_id=e.id AND a.assignment_type='principal' WHERE e.id IN ($marks)");
+            $qf=$pdo->prepare("SELECT e.id,r.name AS rango FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id WHERE e.id IN ($marks)");
             $qf->execute($ids);
             foreach($qf->fetchAll(PDO::FETCH_ASSOC) as $person){
-                $key=(int)$person['id'];
-                if(isset($rrhh[$key])&&$rrhh[$key]['cargo']!==$person['cargo'])throw new DomainException('Existen asignaciones principales incompatibles. Verifique RRHH2029 antes de configurar firmantes.');
-                $rrhh[$key]=$person;
+                $person['cargo']=null;
+                $rrhh[(int)$person['id']]=$person;
+            }
+            try{
+                $qa=$pdo->prepare("SELECT employee_id,NULLIF(TRIM(assignment_detail),'') AS cargo FROM v_employee_current_assignment WHERE assignment_type='principal' AND employee_id IN ($marks)");
+                $qa->execute($ids);
+                $seen=[];
+                foreach($qa->fetchAll(PDO::FETCH_ASSOC) as $person){
+                    $key=(int)$person['employee_id'];
+                    if(array_key_exists($key,$seen)&&$seen[$key]!==$person['cargo'])throw new DomainException('Existen asignaciones principales incompatibles. Verifique el cargo autorizado.');
+                    $seen[$key]=$person['cargo'];
+                }
+                foreach($seen as $key=>$cargo)if(isset($rrhh[$key]))$rrhh[$key]['cargo']=$cargo;
+            }catch(PDOException $ex){
+                $cargoUnavailable=true;
+                error_log('Certificaciones: consulta opcional de cargo RRHH no disponible; código '.(string)$ex->getCode());
             }
         }
     }
@@ -66,7 +79,8 @@ $titulo='Firmantes institucionales';ob_start();
 <?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>">
 <strong><?=fs_e($r['nombre'])?></strong><div class="small text-muted"><?=fs_e($rrhh[$eid]['rango']??'')?> · Posición <?=fs_e($r['posicion'])?></div>
 <label class="form-label small mt-2">Cargo institucional autorizado</label><input class="form-control form-control-sm" name="cargo" required maxlength="180" value="<?=fs_e($cargoRRHH!==''?$cargoRRHH:($cfg['cargo']??''))?>" <?=$cargoRRHH!==''?'readonly':''?>>
-<small class="text-muted d-block"><?=$cargoRRHH!==''?'Cargo de la asignación principal vigente en RRHH2029.':'La asignación principal no indica cargo. Puede registrar el cargo autorizado manualmente.'?></small>
+<small class="text-muted d-block"><?=$cargoRRHH!==''?'Cargo de la asignación principal vigente en RRHH2029.':'No hay cargo disponible mediante la consulta autorizada. Puede registrar el cargo autorizado manualmente.'?></small>
+<?php if($cargoUnavailable&&$cargoRRHH===''):?><small class="text-muted d-block">Consulta de asignaciones no disponible. El cargo manual se guarda solamente en Certificaciones.</small><?php endif;?>
 <label class="form-label small mt-2">Firma PNG (máximo 2 MB)</label><input type="file" name="firma" accept="image/png" class="form-control form-control-sm" <?=$cfg?'':'required'?>>
 <p class="small text-muted mt-1"><?=$cfg?'Existe una imagen registrada. No se expone su archivo.':'Sin imagen registrada.'?></p>
 <label class="form-check small"><input type="checkbox" name="habilitado" class="form-check-input" <?=$cfg&&!empty($cfg['habilitado'])?'checked':''?>> Habilitar configuración</label>
