@@ -36,6 +36,15 @@ try {
  $canEdit=$r&&$r['estado']==='pendiente'&&$r['etapa']==='asignada'&&cert_actor_has($actor,'analista')&&(int)$r['analista_id']===$eid;
  $canReview=$r&&$r['estado']==='pendiente'&&$r['etapa']==='revision'&&cert_actor_has($actor,'revisor')&&(int)$r['revisor_id']===$eid;
  if(!$canEdit&&!$canReview){http_response_code(403);exit('Solicitud no autorizada');}
+ // Vista previa efímera: mismo motor PDF, sin guardar ni cambiar estado.
+ if(isset($_GET['preview'])){
+    if($_SERVER['REQUEST_METHOD']!=='POST'||!$canEdit||!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
+    $preview=$_POST['contenido']??null;
+    if(!is_string($preview)||!mb_check_encoding($preview,'UTF-8')||mb_strlen($preview)>3500){http_response_code(422);exit('Contenido inválido');}
+    $bytes=el_pdf($r,trim($preview));
+    header('Content-Type: application/pdf');header('X-Content-Type-Options: nosniff');header('Content-Disposition: inline; filename="vista-previa.pdf"');
+    echo $bytes;exit;
+ }
  $s=$conn->prepare('SELECT contenido,pdf,version FROM cert_borradores WHERE solicitud_id=?');$s->bind_param('i',$id);$s->execute();$draft=$s->get_result()->fetch_assoc();$s->close();
  if(isset($_GET['vista'])){
     if(!$draft){http_response_code(404);exit('Guarde un borrador primero');}
@@ -85,14 +94,58 @@ try {
 }catch(Throwable $e){error_log('Certificaciones: elaboración '.get_class($e));http_response_code(503);exit('Área de elaboración no disponible');}
 include __DIR__.'/../../../header.php';
 ?>
-<div class="container py-3" style="max-width:1100px">
+<div class="container py-3" style="max-width:1500px">
 <div class="d-flex justify-content-between align-items-center mb-3"><div><h4 style="color:#003366"><?= $canEdit?'Elaborar certificación':'Revisar borrador' ?></h4><small class="text-muted">Solicitud #<?=$id?> · <?=el_e($r['tipo_certificacion'])?></small></div><a href="panel.php?tab=<?=$canEdit?'analista':'revisor'?>" class="btn btn-sm btn-outline-secondary">Volver</a></div>
 <?php if($error):?><div class="alert alert-warning py-2"><?=el_e($error)?></div><?php elseif(isset($_GET['ok'])):?><div class="alert alert-success py-2">Borrador guardado.</div><?php endif;?>
-<div class="row g-3"><div class="col-md-4"><div class="card mb-3"><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div></div></div>
-<div class="col-md-8"><div class="card"><div class="card-header bg-primary text-white py-2">Borrador de certificación</div><div class="card-body">
+<div class="row g-3"><div class="col-lg-4"><div class="row g-3"><div class="col-12"><div class="card mb-3"><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div></div></div>
+<div class="col-12"><div class="card"><div class="card-header bg-primary text-white py-2">Borrador de certificación</div><div class="card-body">
 <p class="small text-muted">Formato provisional de trabajo; las plantillas oficiales por tipo aún deben integrarse. El PDF no tiene validez oficial.</p>
-<form method="post"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><label class="form-label small">Contenido de la certificación</label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($draft['contenido']??'')?></textarea>
+<form method="post" id="cert-editor"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><label class="form-label small">Contenido de la certificación</label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e(isset($body)&&$error?$body:($draft['contenido']??''))?></textarea>
 <?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>"><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
-<div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$draft):?><button name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
+<div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$draft):?><button id="cert-send" name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
 </form></div></div></div></div></div>
+<div class="col-lg-8">
+<div class="card shadow-sm"><div class="card-header bg-primary text-white d-flex align-items-center justify-content-between flex-wrap gap-2"><span><i class="fa-solid fa-file-pdf me-2"></i>Vista previa del documento</span><span class="small" id="cert-preview-status" role="status" aria-live="polite"><?= $canEdit?'Preparando vista previa':'Borrador guardado' ?></span></div>
+<div class="card-body p-2" style="background:#e9edf2">
+<iframe id="cert-preview-frame" title="Vista previa PDF de la certificación" referrerpolicy="no-referrer" style="display:block;width:100%;height:clamp(560px,85vh,1100px);border:0;background:white" <?php if(!$canEdit&&$draft):?>src="?id=<?=$id?>&amp;vista=1"<?php endif;?>></iframe>
+<div class="d-flex align-items-center justify-content-between flex-wrap gap-2 p-2">
+<small class="text-muted">Tamaño carta · Borrador sin validez oficial</small>
+<?php if($canEdit):?><button type="button" id="cert-refresh" class="btn btn-sm btn-outline-primary">Actualizar vista</button><a id="cert-open-preview" class="btn btn-sm btn-outline-secondary disabled" target="_blank" rel="noopener" aria-disabled="true">Abrir PDF</a><?php endif;?>
+</div></div></div></div></div></div>
+<?php if($canEdit):?>
+<script>
+(() => {
+ const form=document.getElementById('cert-editor'), input=form.elements.contenido;
+ const frame=document.getElementById('cert-preview-frame'), status=document.getElementById('cert-preview-status');
+ const open=document.getElementById('cert-open-preview'), send=document.getElementById('cert-send');
+ const saved=<?=json_encode($draft['contenido']??null,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
+ const endpoint=new URL(location.pathname,location.origin);
+ endpoint.searchParams.set('id',<?= (int)$id ?>);endpoint.searchParams.set('preview','1');
+ let timer, controller, seq=0, url=null, ready=false;
+ const sync=()=>{if(send)send.disabled=!ready||saved===null||input.value.trim()!==saved;};
+ function invalidate(){
+   clearTimeout(timer);if(controller)controller.abort();seq++;ready=false;sync();
+   open.removeAttribute('href');open.classList.add('disabled');open.setAttribute('aria-disabled','true');
+   status.textContent='Cambios pendientes de vista previa';
+ }
+ async function render(){
+   invalidate();const ticket=seq;controller=new AbortController();status.textContent='Actualizando PDF…';
+   const data=new URLSearchParams({contenido:input.value,csrf_token:form.elements.csrf_token.value});
+   try{
+     const response=await fetch(endpoint,{method:'POST',body:data,credentials:'same-origin',cache:'no-store',signal:controller.signal});
+     if(!response.ok||!(response.headers.get('content-type')||'').startsWith('application/pdf'))throw new Error('PDF no disponible');
+     const blob=await response.blob();if(ticket!==seq)return;
+     const old=url;url=URL.createObjectURL(blob);frame.src=url+'#toolbar=0&navpanes=0&view=FitH';open.href=url;open.classList.remove('disabled');open.removeAttribute('aria-disabled');
+     if(old)URL.revokeObjectURL(old);
+     ready=true;status.textContent=input.value.trim()===saved?'Vista actualizada · guardada':'Vista actualizada · sin guardar';sync();
+   }catch(e){if(ticket!==seq||e.name==='AbortError')return;status.textContent='No se pudo actualizar. Verifique su sesión y pulse Actualizar vista.';ready=false;sync();}
+ }
+ input.addEventListener('input',()=>{invalidate();timer=setTimeout(render,650);});
+ document.getElementById('cert-refresh').addEventListener('click',render);
+ form.addEventListener('submit',e=>{if(e.submitter===send&&(!ready||input.value.trim()!==saved))e.preventDefault();});
+ window.addEventListener('pagehide',()=>{if(url)URL.revokeObjectURL(url);});
+ sync();render();
+})();
+</script>
+<?php endif;?>
 <?php include __DIR__.'/../../../footer.php';?>
