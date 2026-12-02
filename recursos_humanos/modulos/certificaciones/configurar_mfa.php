@@ -58,7 +58,7 @@ if($ready&&$seed!==''){
         try{
             require_once $autoload;
             $uri='otpauth://totp/'.rawurlencode('Certificaciones:'.$eid).'?secret='.$seed.'&issuer=Certificaciones&algorithm=SHA1&digits=6&period=30';
-            $qr=(new \\chillerlan\\QRCode\\QRCode())->render($uri);
+            $qr=(new \chillerlan\QRCode\QRCode())->render($uri);
             if(!str_starts_with($qr,'data:image/'))$qr='';
         }catch(Throwable $e){$qr='';error_log('Certificaciones: QR local no disponible');}
     }
