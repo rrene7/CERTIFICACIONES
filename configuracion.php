@@ -23,7 +23,8 @@ if (!function_exists('csrf_input')) {
 
 // Pestañas
 $tab = $_GET['tab'] ?? 'general';
-$tabs = ['general','permisos','integraciones'];
+if ($tab === 'permisos') { header('Location: /rendicion_cuentas/admin/cert_accesos.php'); exit; }
+$tabs = ['general','integraciones'];
 if (!in_array($tab, $tabs, true)) { $tab = 'general'; }
 
 // Defaults seguros
@@ -172,7 +173,7 @@ require_once __DIR__ . '/header.php';
       <a class="nav-link <?= $tab==='general'?'active':'' ?>" href="?tab=general">General</a>
     </li>
     <li class="nav-item">
-      <a class="nav-link <?= $tab==='permisos'?'active':'' ?>" href="?tab=permisos">Gestión de Permisos</a>
+      <a class="nav-link" href="/rendicion_cuentas/admin/cert_accesos.php">Usuarios y accesos</a>
     </li>
     <li class="nav-item">
       <a class="nav-link <?= $tab==='integraciones'?'active':'' ?>" href="?tab=integraciones">Integraciones</a>
@@ -354,13 +355,6 @@ require_once __DIR__ . '/header.php';
         <button class="btn btn-primary" name="accion" value="guardar">Guardar configuración</button>
       </div>
     </form>
-
-  <?php elseif ($tab === 'permisos'): ?>
-    <div class="card">
-      <div class="card-body p-0">
-        <?php define('PERMISOS_EMBED', true); include __DIR__ . '/admin/permisos.php'; ?>
-      </div>
-    </div>
 
   <?php elseif ($tab === 'integraciones'): ?>
     <div class="card">
