@@ -15,8 +15,8 @@ try{
     session_regenerate_id(true);$_SESSION=[];
     $_SESSION['usuario_id']=$uid;
     $_SESSION['usuario_nombre']=(string)$u['name'];
-    // Never inherit a legacy administrator role from an existing reference.
-    $_SESSION['usuario_rol']='usuario';
+    // El rol administrativo exige una autorización institucional local explícita.
+    $_SESSION['usuario_rol']=cert_sso_role($conn,(int)$u['employee_id'],$uid);
     $_SESSION['cert_auth_source']='rrhh2029';
     $_SESSION['cert_employee_id']=(int)$u['employee_id'];
     $_SESSION['cert_rrhh_user_id']=(int)$u['id'];
