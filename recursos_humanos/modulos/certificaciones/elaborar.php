@@ -34,9 +34,31 @@ try {
  // No deducir identidad del solicitante a partir de una posición histórica sin vinculación estable.
  $s=$conn->prepare('SELECT employee_id FROM cert_identidades WHERE usuario_id=?');$owner=(int)$r['usuario_id'];$s->bind_param('i',$owner);$s->execute();$link=$s->get_result()->fetch_assoc();$s->close();
  if($link){
-   $pdo=cert_directory_db();$q=$pdo->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango,e.document_number cedula,e.social_security seguro_soc,e.current_moi_unit_id FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id WHERE e.id=? AND e.is_position_placeholder=0");
+   $pdo=cert_directory_db();$q=$pdo->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango,e.document_number cedula,e.social_security seguro_soc,e.hire_date,e.rehire_date,e.recognized_service_start_date,e.current_moi_unit_id FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id WHERE e.id=? AND e.is_position_placeholder=0");
    $q->execute([$link['employee_id']]);$persona=$q->fetch();
-   if($persona)$persona['dependencia']=cert_rrhh_dependencia($pdo,(int)$persona['current_moi_unit_id']);
+   if($persona){
+      $persona['dependencia']=cert_rrhh_dependencia($pdo,(int)$persona['current_moi_unit_id']);
+      $hire=$persona['hire_date']??'';
+      if(is_string($hire)&&preg_match('/^\d{4}-\d{2}-\d{2}$/D',$hire)){
+          [$y,$m,$d]=array_map('intval',explode('-',$hire));
+          if(checkdate($m,$d,$y))$persona['fecha_inicio']=sprintf('%02d/%02d/%04d',$d,$m,$y);
+      }
+      // El registro de tiempo es una medición oficial, no una resta de fechas.
+      try {
+          $t=$pdo->prepare('SELECT id,total_days,continuous_days,discontinuous_days,discontinuity_count,calculated_at FROM employee_service_time_snapshots WHERE employee_id=? ORDER BY calculated_at DESC,id DESC LIMIT 1');
+          $t->execute([$link['employee_id']]);$service=$t->fetch(PDO::FETCH_ASSOC);
+          if($service){
+             $persona['medicion_servicio']=$service;
+             $days=(int)$service['total_days'];
+             if($days>0 && (int)$service['continuous_days']>=0 && (int)$service['discontinuous_days']>=0 && (int)$service['discontinuity_count']>=0){
+                $persona['tiempo_laborado']=$days.' días';
+                // No deducir continuidad a partir de un dato ambiguo.
+                if((int)$service['discontinuity_count']>0)$persona['tipo_servicios']='discontinuos';
+                elseif((int)$service['discontinuous_days']===0 && (int)$service['continuous_days']===$days)$persona['tipo_servicios']='continuos';
+             }
+          }
+      }catch(PDOException $ex){error_log('Certificaciones: medición laboral no disponible');}
+   }
  }
  if($persona){
     $r['persona']=$persona;
@@ -119,7 +141,7 @@ include __DIR__.'/../../../header.php';
 <div class="container py-3" style="max-width:1500px">
 <div class="d-flex justify-content-between align-items-center mb-3"><div><h4 style="color:#003366"><?= $canEdit?'Elaborar certificación':'Revisar borrador' ?></h4><small class="text-muted">Solicitud #<?=$id?> · <?=el_e($r['tipo_certificacion'])?></small></div><a href="panel.php?tab=<?=$canEdit?'analista':'revisor'?>" class="btn btn-sm btn-outline-secondary">Volver</a></div>
 <?php if($error):?><div class="alert alert-warning py-2"><?=el_e($error)?></div><?php elseif(isset($_GET['ok'])):?><div class="alert alert-success py-2">Borrador guardado.</div><?php endif;?>
-<div class="row g-3"><div class="col-lg-4"><div class="row g-3"><div class="col-12"><div class="card mb-3"><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div></div></div>
+<div class="row g-3"><div class="col-lg-4"><div class="row g-3"><div class="col-12"><div class="card mb-3"><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><hr><strong>Información laboral</strong><p class="mb-1">Ingreso: <?=el_e($persona['fecha_inicio']??'Pendiente')?></p><p class="mb-1">Tiempo registrado: <?=el_e($persona['tiempo_laborado']??'Pendiente')?></p><p class="mb-1">Servicio: <?=el_e($persona['tipo_servicios']??'Pendiente')?></p><p class="mb-1">Fecha del cálculo: <?=el_e($persona['medicion_servicio']['calculated_at']??'Sin medición disponible')?></p><small>Verifique la vigencia y equivalencia del tiempo registrado antes de certificar.</small><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div></div></div>
 <div class="col-12"><div class="card"><div class="card-header bg-primary text-white py-2">Borrador de certificación</div><div class="card-body">
 <p class="small text-muted">Hoja institucional común. <?php if($initial!==null):?>Formato preliminar cargado automáticamente. Los campos entre dobles llaves requieren información verificada antes de enviar.<?php else:?>Formato específico pendiente de recepción.<?php endif;?> El PDF no tiene validez oficial.</p>
 <form method="post" id="cert-editor"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><input type="hidden" name="hash_datos" value="<?=el_e($snapshot)?>"><?php if($canEdit):?><div class="form-check mb-3"><input type="checkbox" class="form-check-input" name="validado" id="cert-validado" value="1" <?=$validated?'checked':''?> <?=$persona?'':'disabled'?>><label class="form-check-label small" for="cert-validado">He verificado los datos de RRHH2029 y el respaldo del documento.</label></div><?php endif;?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e(isset($body)&&$error?$body:($draft['contenido']??$initial??''))?></textarea>
