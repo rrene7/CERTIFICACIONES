@@ -106,6 +106,27 @@ try {
     echo $bytes;exit;
  }
  $s=$conn->prepare('SELECT contenido,pdf,version FROM cert_borradores WHERE solicitud_id=?');$s->bind_param('i',$id);$s->execute();$draft=$s->get_result()->fetch_assoc();$s->close();
+ $signerIdentity=null;$pinReady=false;$signaturePreview=null;$previewError='';
+ if($canSign){
+    require_once __DIR__.'/firma_pin.php';
+    try{
+        cert_sign_install($conn);cert_pin_install($conn);
+        $cfg=cert_sign_config($conn,$eid);
+        $pinReady=cert_pin_get($conn,$eid)!==null;
+        $sp=cert_directory_db();
+        $sq=$sp->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id WHERE e.id=? AND e.is_position_placeholder=0");
+        $sq->execute([$eid]);$signerIdentity=$sq->fetch(PDO::FETCH_ASSOC);
+        if(!$cfg||!$cfg['habilitado']||!$signerIdentity||!cert_directory_role_eligible($eid))throw new DomainException('Configuración de firmante no disponible.');
+        $signerIdentity['cargo']=$cfg['cargo'];
+        if($draft&&$r['tipo_certificacion']==='Policía activo'&&substr_count($draft['contenido'],'Firmante institucional pendiente de asignación.')===1){
+            $signaturePreview=cert_master_pdf($r,$draft['contenido'],$signerIdentity);
+        }
+    }catch(Throwable $ex){$previewError='No se pudo preparar la vista del firmante. Verifique su configuración.';error_log('Certificaciones: vista firmante '.get_class($ex));}
+ }
+ if(isset($_GET['vista_firmante'])){
+    if(!$canSign||!$signaturePreview){http_response_code(403);exit('Vista no disponible');}
+    header('Content-Type: application/pdf');header('X-Content-Type-Options: nosniff');header('Content-Disposition: inline; filename="vista-firmante-'.$id.'.pdf"');echo $signaturePreview;exit;
+ }
  if(isset($_GET['vista'])){
     if(!$draft){http_response_code(404);exit('Guarde un borrador primero');}
     header('Content-Type: application/pdf');header('X-Content-Type-Options: nosniff');header('Content-Disposition: inline; filename="borrador-'.$id.'.pdf"');echo $draft['pdf'];exit;
@@ -192,13 +213,6 @@ try {
  if($structured&&$error){$motivo=(string)($_POST['motivo']??'');$iniciales=(string)($_POST['iniciales']??'');}
  $revisores=$canEdit?cert_directory_role($conn,'revisor'):[];
  $firmantes=$canReview?array_values(array_filter(cert_directory_role($conn,'firmante'),static fn($f)=>(int)$f['employee_id']!==$eid&&(int)$f['employee_id']!==(int)$r['analista_id'])):[];
- $signerIdentity=null;
- if($canSign){
-    try{
-       $sp=cert_directory_db();$sq=$sp->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id WHERE e.id=? AND e.is_position_placeholder=0");
-       $sq->execute([$eid]);$signerIdentity=$sq->fetch(PDO::FETCH_ASSOC);
-    }catch(Throwable $ex){error_log('Certificaciones: identidad firmante no disponible');}
- }
  $history=[];
  $s=$conn->prepare("SELECT actor_id,accion,observacion,fecha FROM cert_flujo_auditoria WHERE solicitud_id=? ORDER BY id DESC LIMIT 30");
  $s->bind_param('i',$id);$s->execute();$history=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
@@ -221,7 +235,10 @@ include __DIR__.'/../../../header.php';
 <?php if($signerIdentity):?><div class="small border rounded p-2 mb-2"><strong><?=el_e($signerIdentity['nombre'])?></strong><div><?=el_e($signerIdentity['rango'])?> · <?=el_e($signerIdentity['posicion'])?></div></div><?php endif;?>
 <?php if($savedReference!==''):?><p class="small mb-2"><strong>Correspondencia:</strong> <?=el_e($savedReference)?></p><?php endif;?>
 <details class="small mb-2"><summary>Huella SHA-256 del borrador</summary><code style="overflow-wrap:anywhere"><?=el_e(hash('sha256',$draft['pdf']))?></code></details>
-<div class="border rounded p-3 mb-3"><strong class="small">PIN personal de firma</strong><p class="small text-muted mb-2">Cree o cambie su PIN personal. No necesita celular ni códigos temporales. La emisión definitiva permanece deshabilitada.</p><a class="btn btn-sm btn-outline-primary" href="configurar_mfa.php">Configurar / cambiar PIN</a></div>
+<div class="border rounded p-3 mb-3"><strong class="small">PIN personal de firma</strong><p class="small mb-2 <?=$pinReady?'text-success':'text-muted'?>"><?=$pinReady?'PIN configurado':'Configure su PIN personal'?></p><a class="btn btn-sm btn-outline-primary" href="configurar_mfa.php"><?=$pinReady?'Cambiar PIN':'Configurar PIN'?></a></div>
+<?php if($previewError):?><p class="small text-warning"><?=el_e($previewError)?></p><?php endif;?>
+<?php if($signaturePreview):?><p class="small text-muted">Vista preliminar con nombre, rango y cargo. No contiene firma ni sustituye el borrador aprobado.</p><a class="btn btn-sm btn-outline-secondary mb-2" href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener">Ver borrador aprobado original</a><?php endif;?>
+<div class="alert alert-secondary small">Emisión definitiva bloqueada hasta verificar la custodia de firmas y la autorización por documento.</div>
 <hr><form method="post"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)$draft['version']?>">
 <label class="form-label small">Observaciones para el revisor</label><textarea name="nota" class="form-control form-control-sm mb-2" rows="3" maxlength="1000" required placeholder="Indique las correcciones necesarias"></textarea>
 <button name="accion" value="devolver_firma" class="btn btn-sm btn-outline-secondary w-100">Devolver al revisor</button></form>
@@ -255,7 +272,7 @@ include __DIR__.'/../../../header.php';
 <div class="col-lg-8">
 <div class="card shadow-sm"><div class="card-header bg-primary text-white d-flex align-items-center justify-content-between flex-wrap gap-2"><span><i class="fa-solid fa-file-pdf me-2"></i>Vista previa del documento</span><span class="small" id="cert-preview-status" role="status" aria-live="polite"><?= $canEdit?'Preparando vista previa':'Borrador guardado' ?></span></div>
 <div class="card-body p-2" style="background:#e9edf2">
-<iframe id="cert-preview-frame" title="Vista previa PDF de la certificación" referrerpolicy="no-referrer" style="display:block;width:100%;height:clamp(560px,85vh,1100px);border:0;background:white" <?php if(!$canEdit&&$draft):?>src="?id=<?=$id?>&amp;vista=1#toolbar=0&amp;navpanes=0&amp;view=FitH"<?php endif;?>></iframe>
+<iframe id="cert-preview-frame" title="Vista previa PDF de la certificación" referrerpolicy="no-referrer" style="display:block;width:100%;height:clamp(560px,85vh,1100px);border:0;background:white" <?php if(!$canEdit&&$draft):?>src="?id=<?=$id?>&amp;<?=$canSign&&$signaturePreview?'vista_firmante':'vista'?>=1#toolbar=0&amp;navpanes=0&amp;view=FitH"<?php endif;?>></iframe>
 <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 p-2">
 <small class="text-muted">Tamaño carta · Borrador sin validez oficial</small>
 <?php if($canEdit):?><button type="button" id="cert-refresh" class="btn btn-sm btn-outline-primary">Actualizar vista</button><a id="cert-open-preview" class="btn btn-sm btn-outline-secondary disabled" target="_blank" rel="noopener" aria-disabled="true">Abrir PDF</a><?php endif;?>
