@@ -110,7 +110,7 @@ try {
  if($canSign){
     require_once __DIR__.'/firma_autorizacion.php';
     try{
-        cert_sign_install($conn);cert_pin_install($conn);
+        cert_sign_install($conn);cert_pin_install($conn);cert_signed_install($conn);
         $cfg=cert_sign_config($conn,$eid);
         $pinReady=cert_pin_get($conn,$eid)!==null;
         $sp=cert_directory_db();
@@ -137,12 +137,13 @@ try {
  if($_SERVER['REQUEST_METHOD']==='POST'&&$canSign){
     if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
     try{
-       if(($_POST['accion']??'')==='probar_pin'){
-           if(!$pinReady||!$signaturePreview||$testContext===''||($_POST['autorizado']??'')!=='1')throw new DomainException('Revise el documento y confirme la prueba.');
+       if(($_POST['accion']??'')==='firmar'){
+           if(!$pinReady||!$signaturePreview||$testContext===''||($_POST['autorizado']??'')!=='1')throw new DomainException('Revise el documento y confirme su autorización.');
            if($structured&&$stale)throw new DomainException('El cálculo laboral no está actualizado. Devuelva al revisor.');
            if(!hash_equals($testContext,(string)($_POST['contexto']??'')))throw new DomainException('La vista cambió. Recargue y revise nuevamente.');
-           $testSuccess=cert_sign_test($conn,$id,(int)($_POST['version']??0),(string)($_POST['hash_pdf']??''),$testContext,$snapshot,(string)($_POST['pin']??''),$signerIdentity,$cfg);
-           if(!$testSuccess)$error='PIN incorrecto. La prueba no fue autorizada.';
+           $testSuccess=cert_sign_test($conn,$id,(int)($_POST['version']??0),(string)($_POST['hash_pdf']??''),$testContext,$snapshot,(string)($_POST['pin']??''),$signerIdentity,$cfg,true);
+           if(!$testSuccess)$error='PIN incorrecto. No se firmó el documento.';
+           else{header('Location: panel.php?tab=firmante&ok=1');exit;}
        }else{
        if(($_POST['accion']??'')!=='devolver_firma')throw new DomainException('Acción de firma no disponible.');
        cert_work_sign_return($conn,$id,(int)($_POST['version']??0),(string)($_POST['nota']??''));
@@ -249,7 +250,7 @@ include __DIR__.'/../../../header.php';
 <div class="border rounded p-3 mb-3"><strong class="small">PIN personal de firma</strong><p class="small mb-2 <?=$pinReady?'text-success':'text-muted'?>"><?=$pinReady?'PIN configurado':'Configure su PIN personal'?></p><a class="btn btn-sm btn-outline-primary" href="configurar_mfa.php"><?=$pinReady?'Cambiar PIN':'Configurar PIN'?></a></div>
 <?php if($previewError):?><p class="small text-warning"><?=el_e($previewError)?></p><?php endif;?>
 <?php if($signaturePreview):?><p class="small text-muted">Vista preliminar con nombre, rango y cargo. No contiene firma ni sustituye el borrador aprobado.</p><a class="btn btn-sm btn-outline-secondary mb-2" href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener">Ver borrador aprobado original</a><?php endif;?>
-<?php if($testSuccess):?><div class="alert alert-success small">PIN verificado y prueba auditada. No se ha firmado ni enviado el documento.</div><?php endif;?>
+<?php if($testSuccess):?><div class="alert alert-success small">PIN verificado.</div><?php endif;?>
 <?php if($pinReady&&$testContext!==''):?>
 <form method="post" class="border rounded p-3 mb-3" autocomplete="off"><?=csrf_input()?>
 <input type="hidden" name="version" value="<?=(int)$draft['version']?>">
@@ -257,10 +258,10 @@ include __DIR__.'/../../../header.php';
 <input type="hidden" name="contexto" value="<?=el_e($testContext)?>">
 <label class="form-label small fw-semibold" for="firma-pin">PIN personal</label>
 <input id="firma-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6,8}" maxlength="8" required autocomplete="off" class="form-control form-control-sm mb-2">
-<label class="form-check small mb-3"><input class="form-check-input" type="checkbox" name="autorizado" value="1" required> He revisado este documento y autorizo la prueba de PIN.</label>
-<button class="btn btn-primary btn-sm w-100" name="accion" value="probar_pin">Verificar PIN del documento</button>
+<label class="form-check small mb-3"><input class="form-check-input" type="checkbox" name="autorizado" value="1" required> He revisado este documento y autorizo su firma.</label>
+<button class="btn btn-primary btn-sm w-100" name="accion" value="firmar">Firmar y enviar al revisor</button>
 </form><?php endif;?>
-<p class="small text-muted">Modo de prueba: no incorpora firmas reales ni cambia la etapa. La emisión definitiva requiere verificar la custodia de firmas.</p>
+<p class="small text-muted">La firma se incorpora solamente al confirmar el PIN. El documento se envía al revisor para despacho.</p>
 <hr><form method="post"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)$draft['version']?>">
 <label class="form-label small">Observaciones para el revisor</label><textarea name="nota" class="form-control form-control-sm mb-2" rows="3" maxlength="1000" required placeholder="Indique las correcciones necesarias"></textarea>
 <button name="accion" value="devolver_firma" class="btn btn-sm btn-outline-secondary w-100">Devolver al revisor</button></form>
