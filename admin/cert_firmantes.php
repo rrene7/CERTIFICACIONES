@@ -25,15 +25,30 @@ try{
                 $rrhh[(int)$person['id']]=$person;
             }
             try{
-                $qa=$pdo->prepare("SELECT employee_id,NULLIF(TRIM(assignment_detail),'') AS cargo FROM v_employee_current_assignment WHERE assignment_type='principal' AND employee_id IN ($marks)");
-                $qa->execute($ids);
+                // Acción 18: seleccionar la última asignación efectiva, incluso si ya terminó
+                // o no tiene catálogo, para no recuperar por error un cargo anterior.
+                $qa=$pdo->prepare("SELECT ea.employee_id,ea.id AS action_id,ea.action_date,ea.start_date,ea.end_date,ea.ogd_number,j.description AS cargo
+                    FROM employee_actions ea JOIN action_types t ON t.id=ea.action_type_id
+                    LEFT JOIN job_catalog j ON j.id=ea.job_catalog_id
+                    WHERE t.legacy_code='18' AND ea.deleted_at IS NULL
+                    AND COALESCE(ea.start_date,ea.action_date)<=?
+                    AND ea.employee_id IN ($marks)
+                    ORDER BY ea.employee_id,COALESCE(ea.start_date,ea.action_date) DESC,ea.action_date DESC,ea.id DESC");
+                $today=(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d');
+                $qa->execute(array_merge([$today],$ids));
                 $seen=[];
-                foreach($qa->fetchAll(PDO::FETCH_ASSOC) as $person){
+                while($person=$qa->fetch(PDO::FETCH_ASSOC)){
                     $key=(int)$person['employee_id'];
-                    if(array_key_exists($key,$seen)&&$seen[$key]!==$person['cargo'])throw new DomainException('Existen asignaciones principales incompatibles. Verifique el cargo autorizado.');
-                    $seen[$key]=$person['cargo'];
+                    if(isset($seen[$key]))continue;
+                    $seen[$key]=true;
+                    if(!isset($rrhh[$key]))continue;
+                    if($person['end_date']!==null&&$person['end_date']<$today)continue;
+                    $cargo=trim((string)($person['cargo']??''));
+                    if($cargo==='')continue;
+                    $rrhh[$key]['cargo']=$cargo;
+                    $rrhh[$key]['cargo_fecha']=$person['start_date']??$person['action_date'];
+                    $rrhh[$key]['cargo_ogd']=$person['ogd_number'];
                 }
-                foreach($seen as $key=>$cargo)if(isset($rrhh[$key]))$rrhh[$key]['cargo']=$cargo;
             }catch(PDOException $ex){
                 $cargoUnavailable=true;
                 error_log('Certificaciones: consulta opcional de cargo RRHH no disponible; código '.(string)$ex->getCode());
@@ -79,8 +94,9 @@ $titulo='Firmantes institucionales';ob_start();
 <?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>">
 <strong><?=fs_e($r['nombre'])?></strong><div class="small text-muted"><?=fs_e($rrhh[$eid]['rango']??'')?> · Posición <?=fs_e($r['posicion'])?></div>
 <label class="form-label small mt-2">Cargo institucional autorizado</label><input class="form-control form-control-sm" name="cargo" required maxlength="180" value="<?=fs_e($cargoRRHH!==''?$cargoRRHH:($cfg['cargo']??''))?>" <?=$cargoRRHH!==''?'readonly':''?>>
-<small class="text-muted d-block"><?=$cargoRRHH!==''?'Cargo de la asignación principal vigente en RRHH2029.':'No hay cargo disponible mediante la consulta autorizada. Puede registrar el cargo autorizado manualmente.'?></small>
-<?php if($cargoUnavailable&&$cargoRRHH===''):?><small class="text-muted d-block">Consulta de asignaciones no disponible. El cargo manual se guarda solamente en Certificaciones.</small><?php endif;?>
+<small class="text-muted d-block"><?=$cargoRRHH!==''?'Cargo recuperado de la última acción 18 efectiva en RRHH2029.':'No hay cargo disponible mediante la consulta autorizada. Puede registrar el cargo autorizado manualmente.'?></small>
+<?php if($cargoUnavailable&&$cargoRRHH===''):?><small class="text-muted d-block">Consulta de acciones de cargo no disponible. El cargo manual se guarda solamente en Certificaciones.</small><?php endif;?>
+<?php if($cargoRRHH!==''):?><small class="text-muted d-block">Acción 18 · <?=fs_e($rrhh[$eid]['cargo_fecha']??'')?> · OGD <?=fs_e($rrhh[$eid]['cargo_ogd']??'—')?></small><?php endif;?>
 <label class="form-label small mt-2">Firma PNG (máximo 2 MB)</label><input type="file" name="firma" accept="image/png" class="form-control form-control-sm" <?=$cfg?'':'required'?>>
 <p class="small text-muted mt-1"><?=$cfg?'Existe una imagen registrada. No se expone su archivo.':'Sin imagen registrada.'?></p>
 <label class="form-check small"><input type="checkbox" name="habilitado" class="form-check-input" <?=$cfg&&!empty($cfg['habilitado'])?'checked':''?>> Habilitar configuración</label>
