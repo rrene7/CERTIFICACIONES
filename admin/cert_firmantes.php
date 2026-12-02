@@ -10,9 +10,50 @@ $s->bind_param('i',$uid);$s->execute();$ok=$s->get_result()->fetch_assoc();$s->c
 if(!$ok){http_response_code(403);exit('Acceso denegado');}
 header('Cache-Control: private, no-store');
 function fs_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
-$error='';$rows=[];$rrhh=[];$cargoUnavailable=false;$q=trim((string)($_GET['q']??''));
+$error='';$registered=[];$rows=[];$rrhh=[];$cargoUnavailable=false;$q=trim((string)($_GET['q']??''));
 try{
     cert_sign_install($conn);
+    if($_SERVER['REQUEST_METHOD']==='POST'&&in_array($_POST['accion']??'',['desactivar','eliminar'],true)){
+        if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Sesión expirada');}
+        $eid=(int)($_POST['employee_id']??0);$action=$_POST['accion'];
+        if($action==='eliminar'&&($_POST['confirmar_eliminar']??'')!=='1')throw new DomainException('Confirme la eliminación de la firma.');
+        $conn->begin_transaction();
+        try{
+            $s=$conn->prepare('SELECT * FROM cert_firmantes_config WHERE employee_id=? FOR UPDATE');
+            $s->bind_param('i',$eid);$s->execute();$prev=$s->get_result()->fetch_assoc();$s->close();
+            if(!$prev)throw new DomainException('No existe una firma registrada.');
+            $s=$conn->prepare('UPDATE cert_firmantes_config SET habilitado=0,actualizado_por=? WHERE employee_id=?');
+            $s->bind_param('ii',$uid,$eid);$s->execute();$s->close();
+            $hash=$prev['sha256'];$audit='desactivar';
+            $s=$conn->prepare('INSERT INTO cert_firmantes_auditoria(employee_id,usuario_admin,accion,sha256) VALUES (?,?,?,?)');
+            $s->bind_param('iiss',$eid,$uid,$audit,$hash);$s->execute();$s->close();
+            $conn->commit();
+        }catch(Throwable $ex){$conn->rollback();throw $ex;}
+        if($action==='eliminar'){
+            // La revocación ya es persistente incluso si falla la limpieza del archivo.
+            $conn->begin_transaction();
+            try{
+                $s=$conn->prepare('SELECT * FROM cert_firmantes_config WHERE employee_id=? FOR UPDATE');
+                $s->bind_param('i',$eid);$s->execute();$current=$s->get_result()->fetch_assoc();$s->close();
+                if(!$current||$current['habilitado']||$current['imagen']!==$prev['imagen']||$current['sha256']!==$hash)throw new DomainException('La configuración cambió. Recargue y vuelva a confirmar.');
+                $name=$current['imagen'];
+                if(!preg_match('/^[a-f0-9]{64}\\.png$/D',$name))throw new DomainException('Firma desactivada. Nombre de archivo inválido; requiere revisión administrativa.');
+                $root=cert_sign_vault();$file=$root.DIRECTORY_SEPARATOR.$name;
+                if(is_link($file))throw new DomainException('Firma desactivada. Ruta de archivo no válida.');
+                if(file_exists($file)){
+                    $real=realpath($file);
+                    if(!$real||dirname($real)!==$root||!is_file($real)||!@unlink($file))throw new DomainException('Firma desactivada. No se pudo borrar el archivo privado; puede reintentar.');
+                }
+                $s=$conn->prepare('DELETE FROM cert_firmantes_config WHERE employee_id=?');
+                $s->bind_param('i',$eid);$s->execute();$s->close();
+                $s=$conn->prepare('INSERT INTO cert_firmantes_auditoria(employee_id,usuario_admin,accion,sha256) VALUES (?,?,?,?)');
+                $s->bind_param('iiss',$eid,$uid,$action,$hash);$s->execute();$s->close();
+                $conn->commit();
+            }catch(Throwable $ex){$conn->rollback();throw $ex;}
+        }
+        header('Location: cert_firmantes.php?resultado='.$action);exit;
+    }
+    $registered=$conn->query('SELECT employee_id,cargo,habilitado FROM cert_firmantes_config ORDER BY employee_id')->fetch_all(MYSQLI_ASSOC);
     $rows=cert_directory_role($conn,'firmante');
     if($rows){
         $pdo=cert_directory_db();
@@ -85,7 +126,7 @@ $titulo='Firmantes institucionales';ob_start();
 ?>
 <div class="container py-3" style="max-width:1000px">
 <div class="d-flex justify-content-between align-items-center mb-3"><div><h5 class="text-primary">Firmantes institucionales</h5><small class="text-muted">Registro administrativo. No autoriza por sí solo la emisión de documentos.</small></div><a class="btn btn-sm btn-outline-secondary" href="dashboard.php">Volver</a></div>
-<?php if($error):?><div class="alert alert-warning"><?=fs_e($error)?></div><?php elseif(isset($_GET['guardado'])):?><div class="alert alert-success">Configuración guardada.</div><?php endif;?>
+<?php if($error):?><div class="alert alert-warning"><?=fs_e($error)?></div><?php elseif(($_GET['resultado']??'')==='desactivar'):?><div class="alert alert-success">Firma desactivada.</div><?php elseif(($_GET['resultado']??'')==='eliminar'):?><div class="alert alert-success">Firma eliminada.</div><?php elseif(isset($_GET['guardado'])):?><div class="alert alert-success">Configuración guardada.</div><?php endif;?>
 <form method="get" class="d-flex gap-2 mb-3"><input class="form-control form-control-sm" name="q" value="<?=fs_e($q)?>" placeholder="Buscar por posición o nombre"><button class="btn btn-sm btn-primary">Buscar</button></form>
 <?php foreach($rows as $r):if(!isset($rrhh[(int)$r['employee_id']]))continue;if($q!==''&&stripos((string)$r['nombre'],$q)===false&&(string)$r['posicion']!==$q)continue;$eid=(int)$r['employee_id'];$cfg=cert_sign_config($conn,$eid);$cargoRRHH=trim((string)($rrhh[$eid]['cargo']??''));?>
 <form method="post" enctype="multipart/form-data" class="card mb-3"><div class="card-body">
@@ -99,7 +140,19 @@ $titulo='Firmantes institucionales';ob_start();
 <p class="small text-muted mt-1"><?=$cfg?'Existe una imagen registrada. No se expone su archivo.':'Sin imagen registrada.'?></p>
 <label class="form-check small"><input type="checkbox" name="habilitado" class="form-check-input" <?=$cfg&&!empty($cfg['habilitado'])?'checked':''?>> Habilitar configuración</label>
 <div class="text-end"><button class="btn btn-sm btn-primary">Guardar</button></div></div></form>
+<?php if($cfg):?>
+<div class="border rounded p-2 mb-3">
+<div class="small mb-2">Estado: <?=$cfg['habilitado']?'Activa':'Desactivada'?></div>
+<form method="post" class="d-inline-block me-2"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><button name="accion" value="desactivar" class="btn btn-sm btn-outline-secondary" <?=$cfg['habilitado']?'':'disabled'?>>Desactivar firma</button></form>
+<form method="post" class="d-inline-block"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="small me-2"><input type="checkbox" name="confirmar_eliminar" value="1" required> Confirmo eliminar la imagen registrada</label><button name="accion" value="eliminar" class="btn btn-sm btn-outline-danger">Eliminar firma</button></form>
+</div>
+<?php endif;?>
 <?php endforeach;?>
-<p class="small text-muted">Solo aparecen funcionarios activos con rol de firmante. La autenticación adicional y la emisión definitiva permanecen pendientes.</p>
+<?php foreach($registered as $reg):$eid=(int)$reg['employee_id'];if(isset($rrhh[$eid]))continue;?>
+<div class="border rounded p-3 mb-3"><strong>Firma registrada · ID interno <?=$eid?></strong><div class="small"><?=fs_e($reg['cargo'])?> · <?=$reg['habilitado']?'Activa':'Desactivada'?> · Funcionario no disponible en el directorio actual</div>
+<form method="post" class="d-inline-block me-2 mt-2"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><button name="accion" value="desactivar" class="btn btn-sm btn-outline-secondary" <?=$reg['habilitado']?'':'disabled'?>>Desactivar firma</button></form>
+<form method="post" class="d-inline-block mt-2"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="small me-2"><input type="checkbox" name="confirmar_eliminar" value="1" required> Confirmo eliminar la imagen registrada</label><button name="accion" value="eliminar" class="btn btn-sm btn-outline-danger">Eliminar firma</button></form></div>
+<?php endforeach;?>
+<p class="small text-muted">Para nuevas configuraciones solo aparecen funcionarios activos con rol de firmante. La autenticación adicional y la emisión definitiva permanecen pendientes.</p>
 </div>
 <?php $contenido=ob_get_clean();include __DIR__.'/plantilla.php';?>
