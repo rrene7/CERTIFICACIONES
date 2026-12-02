@@ -2,7 +2,7 @@
 require_once __DIR__.'/../includes/check_auth.php';
 require_once __DIR__.'/../includes/security.php';
 require_once __DIR__.'/../db.php';
-require_once __DIR__.'/../recursos_humanos/modulos/certificaciones/firmantes_config.php';
+require_once __DIR__.'/../recursos_humanos/modulos/certificaciones/firma_mfa.php';
 $uid=(int)($_SESSION['usuario_id']??0);
 if(!$uid||($_SESSION['usuario_rol']??'')!=='admin'){http_response_code(403);exit('Acceso denegado');}
 $s=$conn->prepare("SELECT u.id FROM usuarios u JOIN roles r ON r.id=u.rol_id WHERE u.id=? AND u.activo=1 AND r.nombre='admin'");
@@ -10,9 +10,25 @@ $s->bind_param('i',$uid);$s->execute();$ok=$s->get_result()->fetch_assoc();$s->c
 if(!$ok){http_response_code(403);exit('Acceso denegado');}
 header('Cache-Control: private, no-store');
 function fs_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
-$error='';$auditRows=[];$registered=[];$rows=[];$rrhh=[];$cargoUnavailable=false;$q=trim((string)($_GET['q']??''));
+$error='';$mfaRows=[];$mfaAudit=[];$auditRows=[];$registered=[];$rows=[];$rrhh=[];$cargoUnavailable=false;$q=trim((string)($_GET['q']??''));
 try{
-    cert_sign_install($conn);
+    cert_sign_install($conn);cert_mfa_install($conn);cert_mfa_audit_install($conn);
+    if($_SERVER['REQUEST_METHOD']==='POST'&&($_POST['accion']??'')==='reset_mfa'){
+        if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Sesión expirada');}
+        $eid=(int)($_POST['employee_id']??0);$reason=trim((string)($_POST['motivo']??''));
+        if($eid<1||mb_strlen($reason)<10||mb_strlen($reason)>500||($_POST['identidad_verificada']??'')!=='1')throw new DomainException('Verifique presencialmente la identidad y registre el motivo del restablecimiento.');
+        $conn->begin_transaction();
+        try{
+            $s=$conn->prepare('SELECT employee_id FROM cert_firmantes_mfa WHERE employee_id=? FOR UPDATE');$s->bind_param('i',$eid);$s->execute();$existing=$s->get_result()->fetch_assoc();$s->close();
+            if(!$existing)throw new DomainException('No existe un autenticador registrado.');
+            $s=$conn->prepare('DELETE FROM cert_firmantes_mfa WHERE employee_id=?');$s->bind_param('i',$eid);$s->execute();$s->close();
+            cert_mfa_audit($conn,$eid,$uid,'reset_admin',$reason);
+            $conn->commit();
+        }catch(Throwable $ex){$conn->rollback();throw $ex;}
+        header('Location: cert_firmantes.php?resultado=reset_mfa');exit;
+    }
+    foreach($conn->query('SELECT employee_id,confirmado FROM cert_firmantes_mfa')->fetch_all(MYSQLI_ASSOC) as $m)$mfaRows[(int)$m['employee_id']]=$m;
+    $mfaAudit=$conn->query('SELECT employee_id,usuario_id,accion,motivo,fecha FROM cert_mfa_auditoria ORDER BY id DESC LIMIT 50')->fetch_all(MYSQLI_ASSOC);
     if($_SERVER['REQUEST_METHOD']==='POST'&&in_array($_POST['accion']??'',['desactivar','eliminar'],true)){
         if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Sesión expirada');}
         $eid=(int)($_POST['employee_id']??0);$action=$_POST['accion'];
@@ -44,6 +60,8 @@ try{
                     $real=realpath($file);
                     if(!$real||dirname($real)!==$root||!is_file($real)||!@unlink($file))throw new DomainException('Firma desactivada. No se pudo borrar el archivo privado; puede reintentar.');
                 }
+                $s=$conn->prepare('DELETE FROM cert_firmantes_mfa WHERE employee_id=?');$s->bind_param('i',$eid);$s->execute();$revoked=$s->affected_rows;$s->close();
+                if($revoked)cert_mfa_audit($conn,$eid,$uid,'revocar_firma','Eliminación de la firma registrada');
                 $s=$conn->prepare('DELETE FROM cert_firmantes_config WHERE employee_id=?');
                 $s->bind_param('i',$eid);$s->execute();$s->close();
                 $s=$conn->prepare('INSERT INTO cert_firmantes_auditoria(employee_id,usuario_admin,accion,sha256) VALUES (?,?,?,?)');
@@ -174,7 +192,7 @@ $titulo='Firmantes institucionales';ob_start();
 <div class="container py-3 fs-panel">
 <div class="fs-toolbar"><div><div class="fw-bold" style="font-size:17px">Administración de firmas</div><div class="small text-muted">Registro, control y trazabilidad institucional.</div></div><a class="btn btn-sm btn-outline-secondary" href="dashboard.php">Volver</a></div>
 <div class="fs-kpis"><div class="fs-kpi"><span>Registradas</span><strong><?=$total?></strong></div><div class="fs-kpi"><span>Activas</span><strong><?=$active?></strong></div><div class="fs-kpi"><span>Desactivadas</span><strong><?=$total-$active?></strong></div></div>
-<?php if($error):?><div class="alert alert-warning"><?=fs_e($error)?></div><?php elseif(($_GET['resultado']??'')==='desactivar'):?><div class="alert alert-success">Firma desactivada.</div><?php elseif(($_GET['resultado']??'')==='eliminar'):?><div class="alert alert-success">Firma eliminada definitivamente. La operación quedó auditada.</div><?php elseif(isset($_GET['guardado'])):?><div class="alert alert-success">Configuración guardada.</div><?php endif;?>
+<?php if($error):?><div class="alert alert-warning"><?=fs_e($error)?></div><?php elseif(($_GET['resultado']??'')==='desactivar'):?><div class="alert alert-success">Firma desactivada.</div><?php elseif(($_GET['resultado']??'')==='eliminar'):?><div class="alert alert-success">Firma eliminada definitivamente. La operación quedó auditada.</div><?php elseif(($_GET['resultado']??'')==='reset_mfa'):?><div class="alert alert-success">Autenticador revocado. El firmante deberá configurarlo nuevamente.</div><?php elseif(isset($_GET['guardado'])):?><div class="alert alert-success">Configuración guardada.</div><?php endif;?>
 <div class="fs-card fs-body mb-3"><form method="get" class="fs-search"><input class="form-control form-control-sm" name="q" aria-label="Buscar funcionario" value="<?=fs_e($q)?>" placeholder="Nombre o posición"><button class="btn btn-sm btn-primary px-3">Buscar funcionario</button><?php if($q!==''):?><a class="btn btn-sm btn-outline-secondary" href="cert_firmantes.php">Ver registradas</a><?php endif;?></form><div class="fs-hint">Busque un funcionario habilitado como firmante para registrar o actualizar su firma.</div></div>
 <div class="fs-section"><strong><?=$q!==''?'Resultados de búsqueda':'Firmas registradas'?></strong><span class="small text-muted"><?=$q===''?$total.' en total':''?></span></div>
 <?php foreach($rows as $r):if(!isset($rrhh[(int)$r['employee_id']]))continue;if($q!==''&&stripos((string)$r['nombre'],$q)===false&&(string)$r['posicion']!==$q)continue;$eid=(int)$r['employee_id'];$cfg=cert_sign_config($conn,$eid);if(!$cfg&&$q==='')continue;$shown++;$cargoRRHH=trim((string)($rrhh[$eid]['cargo']??''));?>
@@ -201,6 +219,7 @@ $titulo='Firmantes institucionales';ob_start();
 <details class="fs-delete"><summary class="btn btn-sm btn-outline-danger">Eliminar firma</summary><form method="post" class="mt-2 mb-0"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="fs-confirm"><input type="checkbox" name="confirmar_eliminar" value="1" required> Confirmo borrar definitivamente la firma y su configuración</label><button name="accion" value="eliminar" class="btn btn-sm btn-danger mt-1">Eliminar definitivamente</button></form></details>
 <?php else:?><button type="button" class="btn btn-sm btn-outline-danger" disabled>Eliminar</button><?php endif;?>
 </div>
+<?php if($cfg):?><details class="fs-delete"><summary class="btn btn-sm btn-outline-primary">MFA: <?=isset($mfaRows[$eid])?($mfaRows[$eid]['confirmado']?'Configurado':'Pendiente'):'Sin configurar'?></summary><?php if(isset($mfaRows[$eid])):?><form method="post" class="mt-2"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="small d-block">Motivo del restablecimiento<textarea class="form-control form-control-sm" name="motivo" minlength="10" maxlength="500" required></textarea></label><label class="small d-block mt-2"><input type="checkbox" name="identidad_verificada" value="1" required> Confirmo que verifiqué presencialmente la identidad del firmante.</label><button class="btn btn-sm btn-outline-danger mt-2" name="accion" value="reset_mfa">Revocar autenticador</button></form><?php else:?><p class="small text-muted mt-2">El firmante debe configurar su autenticador personal.</p><?php endif;?></details><?php endif;?>
 <button type="submit" form="fs-save-<?=$eid?>" class="btn btn-sm btn-primary px-4">Guardar</button>
 </div>
 </details>
@@ -216,6 +235,7 @@ $titulo='Firmantes institucionales';ob_start();
 <div class="table-responsive"><table class="table table-sm small mb-0"><thead><tr><th>Fecha</th><th>Funcionario (ID)</th><th>Administrador (ID)</th><th>Acción</th><th>Huella SHA-256</th></tr></thead><tbody>
 <?php foreach($auditRows as $event):?><tr><td><?=fs_e($event['fecha'])?></td><td><?=fs_e($event['employee_id'])?></td><td><?=fs_e($event['usuario_admin'])?></td><td>Eliminada</td><td><code style="overflow-wrap:anywhere"><?=fs_e($event['sha256'])?></code></td></tr><?php endforeach;?>
 </tbody></table></div><?php endif;?></div></details>
+<details class="fs-card fs-audit mb-3"><summary class="fs-head"><strong>Auditoría MFA</strong><span class="small text-muted">Últimos 50 eventos</span></summary><div class="fs-body table-responsive"><table class="table table-sm small"><thead><tr><th>Fecha</th><th>Funcionario ID</th><th>Usuario ID</th><th>Acción</th><th>Motivo</th></tr></thead><tbody><?php foreach($mfaAudit as $event):?><tr><?php foreach(['fecha','employee_id','usuario_id','accion','motivo'] as $field):?><td><?=fs_e($event[$field])?></td><?php endforeach;?></tr><?php endforeach;?></tbody></table></div></details>
 <p class="small text-muted">Para nuevas configuraciones solo aparecen funcionarios activos con rol de firmante. La autenticación adicional y la emisión definitiva permanecen pendientes.</p>
 </div>
 <?php $contenido=ob_get_clean();include __DIR__.'/plantilla.php';?>
