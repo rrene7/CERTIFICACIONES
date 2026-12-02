@@ -53,7 +53,7 @@ function cert_master_pdf(array $r,string $body): string {
         if(str_starts_with($line,'Firmante institucional'))$p->Ln(15);
         if(str_starts_with($line,'Iniciales de control:')){
             $p->Ln(4);$p->SetFont('Arial','',8);
-            $p->MultiCell(0,4,cert_master_text('Iniciales de control: '.mb_strtoupper(trim(substr($line,strlen('Iniciales de control:'))),'UTF-8')),0,'L');
+            $p->MultiCell(0,4,cert_master_text(trim(substr($line,strlen('Iniciales de control:')))),0,'L');
             $p->Ln(3);continue;
         }
         $center=in_array(mb_strtoupper($line,'UTF-8'),['A QUIEN CONCIERNE:','CERTIFICA:'],true);
