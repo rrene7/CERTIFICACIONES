@@ -163,6 +163,7 @@ function cert_formato_inicial(string $tipo,?array $persona): ?string {
     if($t===null)return null;
     $p=$persona??[];
     $data=['nombre'=>$p['nombre']??null,'cedula'=>$p['cedula']??null,'seguro_soc'=>$p['seguro_soc']??null,'rango'=>$p['rango']??null,'posicion'=>$p['posicion']??null,'dependencia'=>$p['dependencia']??null];
+    foreach(['fecha_inicio','tiempo_laborado','tipo_servicios'] as $key)$data[$key]=$p[$key]??null;
     foreach($data as $key=>$value)if(is_scalar($value)&&trim((string)$value)!=='')$t=str_replace('{{'.$key.'}}',(string)$value,$t);
     return $t;
 }
