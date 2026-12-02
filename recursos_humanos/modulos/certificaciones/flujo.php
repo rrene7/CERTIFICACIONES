@@ -63,3 +63,41 @@ function cert_work_reception(mysqli $db,int $id,string $accion,int $destino,stri
         $db->commit();
     }catch(Throwable $e){$db->rollback();throw $e;}
 }
+
+require_once __DIR__.'/formatos_certificacion.php';
+
+/** Revisión de una versión concreta. Nunca modifica el PDF del analista. */
+function cert_work_review(mysqli $db,int $id,int $version,string $action,int $signer,string $note,string $snapshot): void {
+    if(!in_array($action,['corregir','remitir_firma'],true)||$version<1||mb_strlen($note)>1000||($action==='corregir'&&trim($note)===''))throw new DomainException('Complete los datos de revisión.');
+    $db->begin_transaction();
+    try {
+        $actor=cert_actor($db);
+        if(!cert_actor_has($actor,'revisor'))throw new DomainException('Acceso denegado.');
+        $eid=(int)$actor['employee_id'];
+        $s=$db->prepare("SELECT s.estado,f.etapa,f.analista_id,f.revisor_id FROM solicitudes_certificaciones s JOIN cert_flujo f ON f.solicitud_id=s.id WHERE s.id=? FOR UPDATE");
+        $s->bind_param('i',$id);$s->execute();$row=$s->get_result()->fetch_assoc();$s->close();
+        if(!$row||$row['estado']!=='pendiente'||$row['etapa']!=='revision'||(int)$row['revisor_id']!==$eid)throw new DomainException('La solicitud ya no está asignada a su revisión.');
+        $s=$db->prepare('SELECT version,contenido,autor_id FROM cert_borradores WHERE solicitud_id=? FOR UPDATE');
+        $s->bind_param('i',$id);$s->execute();$draft=$s->get_result()->fetch_assoc();$s->close();
+        if(!$draft||(int)$draft['version']!==$version)throw new DomainException('El borrador cambió. Recargue la página.');
+        $after='asignada';$dest=(int)$row['analista_id'];$assignedSigner=null;
+        if($action==='remitir_firma'){
+            if($snapshot===''||cert_formato_pendiente($draft['contenido']))throw new DomainException('El documento tiene datos pendientes.');
+            $s=$db->prepare('SELECT version,hash_datos,analista_id FROM cert_validacion_datos WHERE solicitud_id=? FOR UPDATE');
+            $s->bind_param('i',$id);$s->execute();$v=$s->get_result()->fetch_assoc();$s->close();
+            if(!$v||(int)$v['version']!==$version||(int)$v['analista_id']!==(int)$row['analista_id']||(int)$draft['autor_id']!==(int)$row['analista_id']||!hash_equals($v['hash_datos'],$snapshot))throw new DomainException('Los datos cambiaron o falta validación. Devuelva al analista.');
+            $a=cert_access_get($db,$signer);
+            if(!$a['habilitado']||!in_array('firmante',$a['roles'],true)||!cert_directory_role_eligible($signer))throw new DomainException('Seleccione un firmante habilitado y activo.');
+            if($signer===$eid||$signer===(int)$row['analista_id'])throw new DomainException('El firmante debe ser distinto del analista y revisor.');
+            $after='firma';$dest=$signer;$assignedSigner=$signer;
+        } else {
+            $s=$db->prepare('DELETE FROM cert_validacion_datos WHERE solicitud_id=?');
+            $s->bind_param('i',$id);$s->execute();$s->close();
+        }
+        $s=$db->prepare('UPDATE cert_flujo SET etapa=?,firmante_id=? WHERE solicitud_id=?');
+        $s->bind_param('sii',$after,$assignedSigner,$id);$s->execute();$s->close();
+        $s=$db->prepare("INSERT INTO cert_flujo_auditoria(solicitud_id,actor_id,accion,anterior,nuevo,destino_id,observacion) VALUES (?,?,?,'revision',?,?,?)");
+        $s->bind_param('iissis',$id,$eid,$action,$after,$dest,$note);$s->execute();$s->close();
+        $db->commit();
+    }catch(Throwable $e){$db->rollback();throw $e;}
+}
