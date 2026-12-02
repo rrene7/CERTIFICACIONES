@@ -1,5 +1,9 @@
 <?php
 session_start();
+if (($_SESSION['cert_auth_source']??'')==='rrhh2029') {
+    require_once __DIR__.'/includes/check_auth.php';
+    header('Location: recursos_humanos/modulos/certificaciones/panel.php');exit;
+}
 include __DIR__ . "/db.php";
 require_once __DIR__ . "/includes/security.php";
 require_once __DIR__ . "/includes/config.php";
@@ -16,7 +20,7 @@ if (isset($_SESSION['usuario_rol'])) {
     }
 }
 
-$error = "";
+$error = isset($_GET['expirada']) ? "Sesión institucional expirada o acceso no habilitado." : "";
 
 // Asegurar columnas para integración AD (si se usará)
 function ensure_user_ad_columns($conn){
@@ -151,12 +155,15 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 <div class="login-container">
     <div class="card">
         <img src="assets/img/imagesescudo_policia.png" alt="Escudo Policía Nacional de Panamá" class="logo">
-        <h3>Acceso al Sistema RH</h3>
+        <h3>Sistema de Certificaciones</h3>
+        <a class="btn btn-primary w-100 mb-3" href="acceso_rrhh.php">Ingresar con RRHH2029</a>
+        <p class="text-muted small text-center">Utilice su usuario y contraseña institucional en RRHH2029.</p>
+        <details><summary class="small text-secondary mb-3">Acceso local de respaldo</summary>
         <?php if (!empty($error)) echo "<div class='alert alert-danger'>$error</div>"; ?>
         <form method="POST" autocomplete="off">
             <?php echo csrf_input(); ?>
             <div class="mb-3">
-                <label>Email institucional</label>
+                <label>Correo de cuenta local</label>
                 <input type="email" name="email" class="form-control" required>
             </div>
             <div class="mb-3">
@@ -165,6 +172,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             </div>
             <button class="btn btn-primary w-100">Ingresar</button>
         </form>
+        </details>
     </div>
 </div>
 </body>
