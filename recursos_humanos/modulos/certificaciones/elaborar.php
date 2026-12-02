@@ -1,0 +1,98 @@
+<?php
+require_once __DIR__.'/../../../includes/check_auth.php';
+require_once __DIR__.'/../../../includes/security.php';
+require_once __DIR__.'/../../../db.php';
+require_once __DIR__.'/flujo.php';
+require_once __DIR__.'/../../../includes/fpdf/fpdf.php';
+header('Cache-Control: private, no-store');
+function el_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+function el_pdf(array $r,string $body): string {
+    $p=new FPDF('P','mm','Letter');$p->SetMargins(20,18,20);$p->SetAutoPageBreak(true,20);$p->AddPage();
+    $enc=static fn($v)=>iconv('UTF-8','Windows-1252//TRANSLIT',(string)$v);
+    $p->SetFont('Arial','B',11);
+    foreach(['REPÚBLICA DE PANAMÁ','MINISTERIO DE SEGURIDAD PÚBLICA','POLICÍA NACIONAL','DIRECCIÓN NACIONAL DE RECURSOS HUMANOS'] as $line)$p->Cell(0,6,$enc($line),0,1,'C');
+    $p->Ln(6);$p->SetFont('Arial','B',13);$p->MultiCell(0,7,$enc('BORRADOR — NO VÁLIDO COMO CERTIFICACIÓN OFICIAL'),0,'C');
+    $p->SetFont('Arial','B',11);$p->MultiCell(0,6,$enc($r['tipo_certificacion']),0,'C');$p->Ln(6);
+    $p->SetFont('Arial','',11);$p->MultiCell(0,6,$enc($body),0,'J');
+    $p->Ln(8);$p->SetFont('Arial','',9);$p->Cell(0,6,$enc('Solicitud N.º '.$r['id'].' · Pendiente de aprobación y firma'),0,1,'C');
+    return $p->Output('S');
+}
+$id=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+if(!$id){http_response_code(400);exit('Solicitud inválida');}
+try {
+ $actor=cert_actor($conn);
+ if(!$actor){http_response_code(403);exit('Acceso denegado');}
+ $eid=(int)$actor['employee_id'];
+ $conn->query("CREATE TABLE IF NOT EXISTS cert_borradores (
+ solicitud_id BIGINT UNSIGNED PRIMARY KEY, contenido TEXT NOT NULL, pdf MEDIUMBLOB NOT NULL,
+ version INT UNSIGNED NOT NULL DEFAULT 1, autor_id BIGINT UNSIGNED NOT NULL,
+ actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+ ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+ $load=function(bool $lock=false)use($conn,$id){
+    $s=$conn->prepare("SELECT s.id,s.posicion,s.tipo_certificacion,s.estado,s.usuario_id,u.nombre,f.etapa,f.analista_id,f.revisor_id FROM solicitudes_certificaciones s JOIN usuarios u ON u.id=s.usuario_id JOIN cert_flujo f ON f.solicitud_id=s.id WHERE s.id=?".($lock?' FOR UPDATE':''));
+    $s->bind_param('i',$id);$s->execute();$r=$s->get_result()->fetch_assoc();$s->close();return $r;
+ };
+ $r=$load();
+ $canEdit=$r&&$r['estado']==='pendiente'&&$r['etapa']==='asignada'&&cert_actor_has($actor,'analista')&&(int)$r['analista_id']===$eid;
+ $canReview=$r&&$r['estado']==='pendiente'&&$r['etapa']==='revision'&&cert_actor_has($actor,'revisor')&&(int)$r['revisor_id']===$eid;
+ if(!$canEdit&&!$canReview){http_response_code(403);exit('Solicitud no autorizada');}
+ $s=$conn->prepare('SELECT contenido,pdf,version FROM cert_borradores WHERE solicitud_id=?');$s->bind_param('i',$id);$s->execute();$draft=$s->get_result()->fetch_assoc();$s->close();
+ if(isset($_GET['vista'])){
+    if(!$draft){http_response_code(404);exit('Guarde un borrador primero');}
+    header('Content-Type: application/pdf');header('X-Content-Type-Options: nosniff');header('Content-Disposition: inline; filename="borrador-'.$id.'.pdf"');echo $draft['pdf'];exit;
+ }
+ $error='';
+ if($_SERVER['REQUEST_METHOD']==='POST'){
+    if(!$canEdit||!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
+    $body=trim((string)($_POST['contenido']??''));$action=(string)($_POST['accion']??'');$target=(int)($_POST['revisor']??0);$version=(int)($_POST['version']??0);
+    try{
+      if(!in_array($action,['guardar','enviar'],true)||mb_strlen($body)<20||mb_strlen($body)>3500||!mb_check_encoding($body,'UTF-8'))throw new DomainException('Ingrese un contenido válido de 20 a 3500 caracteres.');
+      $pdf=el_pdf($r,$body);
+      $conn->begin_transaction();
+      try{
+        $fresh=$load(true);$a=cert_actor($conn);
+        if(!$fresh||$fresh['estado']!=='pendiente'||$fresh['etapa']!=='asignada'||(int)$fresh['analista_id']!==$eid||!cert_actor_has($a,'analista'))throw new DomainException('La asignación cambió. Actualice la página.');
+        $s=$conn->prepare('SELECT version FROM cert_borradores WHERE solicitud_id=? FOR UPDATE');$s->bind_param('i',$id);$s->execute();$current=$s->get_result()->fetch_assoc();$s->close();
+        if((int)($current['version']??0)!==$version)throw new DomainException('Existe una versión más reciente. Actualice la página.');
+        if($action==='enviar'){
+          $access=cert_access_get($conn,$target);
+          if(!$access['habilitado']||!in_array('revisor',$access['roles'],true)||!cert_directory_role_eligible($target))throw new DomainException('Seleccione un revisor habilitado.');
+          if(!$current||$body!==($draft['contenido']??null))throw new DomainException('Guarde y revise el borrador antes de enviarlo.');
+        } else {
+          $s=$conn->prepare('INSERT INTO cert_borradores(solicitud_id,contenido,pdf,autor_id) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE contenido=VALUES(contenido),pdf=VALUES(pdf),autor_id=VALUES(autor_id),version=version+1');
+          $s->bind_param('issi',$id,$body,$pdf,$eid);$s->execute();$s->close();
+        }
+        $next=$action==='enviar'?'revision':'asignada';
+        if($action==='enviar'){
+          $s=$conn->prepare("UPDATE cert_flujo SET etapa='revision',revisor_id=? WHERE solicitud_id=?");$s->bind_param('ii',$target,$id);$s->execute();$s->close();
+        }
+        $event=$action==='enviar'?'elaborar':'guardar_borrador';$dest=$action==='enviar'?$target:null;
+        $s=$conn->prepare("INSERT INTO cert_flujo_auditoria(solicitud_id,actor_id,accion,anterior,nuevo,destino_id,observacion) VALUES (?,?,?,'asignada',?,?,?)");
+        $note='Borrador de certificación';$s->bind_param('iissis',$id,$eid,$event,$next,$dest,$note);$s->execute();$s->close();$conn->commit();
+      }catch(Throwable $e){$conn->rollback();throw $e;}
+      header('Location: '.($action==='enviar'?'panel.php?tab=analista&ok=1':'elaborar.php?id='.$id.'&ok=1'));exit;
+    }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){error_log('Certificaciones: borrador '.get_class($e));$error='No se pudo guardar el documento.';}
+ }
+ $revisores=$canEdit?cert_directory_role($conn,'revisor'):[];
+ $persona=null;
+ // No deducir identidad del solicitante a partir de una posición histórica sin vinculación estable.
+ $s=$conn->prepare('SELECT employee_id FROM cert_identidades WHERE usuario_id=?');$owner=(int)$r['usuario_id'];$s->bind_param('i',$owner);$s->execute();$link=$s->get_result()->fetch_assoc();$s->close();
+ if($link){
+   $pdo=cert_directory_db();$q=$pdo->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango,e.current_moi_unit_id FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id WHERE e.id=? AND e.is_position_placeholder=0");
+   $q->execute([$link['employee_id']]);$persona=$q->fetch();
+   if($persona)$persona['dependencia']=cert_rrhh_dependencia($pdo,(int)$persona['current_moi_unit_id']);
+ }
+}catch(Throwable $e){error_log('Certificaciones: elaboración '.get_class($e));http_response_code(503);exit('Área de elaboración no disponible');}
+include __DIR__.'/../../../header.php';
+?>
+<div class="container py-3" style="max-width:1100px">
+<div class="d-flex justify-content-between align-items-center mb-3"><div><h4 style="color:#003366"><?= $canEdit?'Elaborar certificación':'Revisar borrador' ?></h4><small class="text-muted">Solicitud #<?=$id?> · <?=el_e($r['tipo_certificacion'])?></small></div><a href="panel.php?tab=<?=$canEdit?'analista':'revisor'?>" class="btn btn-sm btn-outline-secondary">Volver</a></div>
+<?php if($error):?><div class="alert alert-warning py-2"><?=el_e($error)?></div><?php elseif(isset($_GET['ok'])):?><div class="alert alert-success py-2">Borrador guardado.</div><?php endif;?>
+<div class="row g-3"><div class="col-md-4"><div class="card mb-3"><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div></div></div>
+<div class="col-md-8"><div class="card"><div class="card-header bg-primary text-white py-2">Borrador de certificación</div><div class="card-body">
+<p class="small text-muted">Formato provisional de trabajo; las plantillas oficiales por tipo aún deben integrarse. El PDF no tiene validez oficial.</p>
+<form method="post"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><label class="form-label small">Contenido de la certificación</label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($draft['contenido']??'')?></textarea>
+<?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>"><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
+<div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$draft):?><button name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
+</form></div></div></div></div></div>
+<?php include __DIR__.'/../../../footer.php';?>
