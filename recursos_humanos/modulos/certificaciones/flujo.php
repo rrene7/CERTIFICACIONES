@@ -101,3 +101,28 @@ function cert_work_review(mysqli $db,int $id,int $version,string $action,int $si
         $db->commit();
     }catch(Throwable $e){$db->rollback();throw $e;}
 }
+
+/** Devuelve la versión asignada al firmante, sin alterar sus bytes. */
+function cert_work_sign_return(mysqli $db,int $id,int $version,string $note): void {
+    $note=trim($note);
+    if($id<1||$version<1||$note===''||mb_strlen($note)>1000)throw new DomainException('Indique las observaciones para el revisor.');
+    $db->begin_transaction();
+    try{
+        $actor=cert_actor($db);
+        if(!cert_actor_has($actor,'firmante'))throw new DomainException('Acceso denegado.');
+        $eid=(int)$actor['employee_id'];
+        $s=$db->prepare("SELECT s.estado,f.etapa,f.firmante_id,f.revisor_id FROM solicitudes_certificaciones s JOIN cert_flujo f ON f.solicitud_id=s.id WHERE s.id=? FOR UPDATE");
+        $s->bind_param('i',$id);$s->execute();$row=$s->get_result()->fetch_assoc();$s->close();
+        if(!$row||$row['estado']!=='pendiente'||$row['etapa']!=='firma'||(int)$row['firmante_id']!==$eid)throw new DomainException('La solicitud ya no está asignada a su firma.');
+        $dest=(int)$row['revisor_id'];
+        if($dest<1)throw new DomainException('No existe revisor asignado.');
+        $s=$db->prepare('SELECT version FROM cert_borradores WHERE solicitud_id=? FOR UPDATE');
+        $s->bind_param('i',$id);$s->execute();$draft=$s->get_result()->fetch_assoc();$s->close();
+        if(!$draft||(int)$draft['version']!==$version)throw new DomainException('El borrador cambió. Recargue la página.');
+        $s=$db->prepare("UPDATE cert_flujo SET etapa='revision',firmante_id=NULL WHERE solicitud_id=?");
+        $s->bind_param('i',$id);$s->execute();$s->close();
+        $s=$db->prepare("INSERT INTO cert_flujo_auditoria(solicitud_id,actor_id,accion,anterior,nuevo,destino_id,observacion) VALUES (?,?,'devolver_firma','firma','revision',?,?)");
+        $s->bind_param('iiis',$id,$eid,$dest,$note);$s->execute();$s->close();
+        $db->commit();
+    }catch(Throwable $e){$db->rollback();throw $e;}
+}
