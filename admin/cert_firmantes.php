@@ -124,27 +124,60 @@ try{
 }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){error_log('Certificaciones: configuración firma '.get_class($e));$error='No se pudo cargar o guardar la configuración.';}
 $titulo='Firmantes institucionales';ob_start();
 ?>
-<div class="container py-3" style="max-width:1000px">
-<div class="d-flex justify-content-between align-items-center mb-3"><div><h5 class="text-primary">Firmantes institucionales</h5><small class="text-muted">Registro administrativo. No autoriza por sí solo la emisión de documentos.</small></div><a class="btn btn-sm btn-outline-secondary" href="dashboard.php">Volver</a></div>
+<style>
+.fs-panel{max-width:1050px;margin:auto;color:#18324d}
+.fs-panel .fs-card{border:1px solid #dce5ef;border-radius:14px;overflow:hidden;background:#fff;box-shadow:0 3px 14px rgba(18,49,80,.045)}
+.fs-panel .fs-head{display:flex;align-items:center;gap:12px;padding:16px 18px;background:#f6f9fc;border-bottom:1px solid #e5edf5}
+.fs-panel .fs-avatar{width:42px;height:42px;flex:0 0 42px;border-radius:12px;background:#e1ebf8;color:#124d87;display:grid;place-items:center;font-size:19px}
+.fs-panel .fs-status{margin-left:auto;font-size:11px;font-weight:600;border-radius:20px;padding:5px 10px;background:#e9eef4;color:#536779;white-space:nowrap}
+.fs-panel .fs-active{background:#e5f4eb;color:#216b43}
+.fs-panel .fs-inactive{background:#fff2dd;color:#845b13}
+.fs-panel .fs-body{padding:16px 18px}
+.fs-panel .fs-fields{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px}
+.fs-panel .fs-label{font-size:12px;font-weight:600;margin-bottom:5px;display:block}
+.fs-panel .fs-hint{font-size:11px;color:#536779;line-height:1.45;margin-top:5px}
+.fs-panel .fs-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 18px;background:#f8fafc;border-top:1px solid #e5edf5}
+.fs-panel .fs-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.fs-panel .btn{border-radius:7px;font-weight:500}
+.fs-panel .form-control{border-color:#d6e0eb;border-radius:7px}
+.fs-panel .form-control[readonly]{background:#f5f8fc}
+.fs-panel .fs-confirm{display:block;font-size:11px;color:#77313b;margin-top:8px}
+.fs-panel .fs-delete{margin:0}
+.fs-panel .fs-delete summary{list-style:none;cursor:pointer}
+.fs-panel .fs-delete summary::-webkit-details-marker{display:none}
+@media(max-width:700px){.fs-panel .fs-fields{grid-template-columns:1fr}.fs-panel .fs-head{flex-wrap:wrap}.fs-panel .fs-status{margin-left:0}.fs-panel .fs-foot{align-items:flex-start}.fs-panel .fs-body,.fs-panel .fs-head,.fs-panel .fs-foot{padding:12px}}
+</style>
+<div class="container py-3 fs-panel">
+<div class="d-flex justify-content-between align-items-center mb-3"><div><div class="fw-bold">Administración de firmas</div><small class="text-muted">Gestiona las firmas autorizadas. La emisión requiere autorización adicional.</small></div><a class="btn btn-sm btn-outline-secondary" href="dashboard.php">Volver</a></div>
 <?php if($error):?><div class="alert alert-warning"><?=fs_e($error)?></div><?php elseif(($_GET['resultado']??'')==='desactivar'):?><div class="alert alert-success">Firma desactivada.</div><?php elseif(($_GET['resultado']??'')==='eliminar'):?><div class="alert alert-success">Firma eliminada.</div><?php elseif(isset($_GET['guardado'])):?><div class="alert alert-success">Configuración guardada.</div><?php endif;?>
 <form method="get" class="d-flex gap-2 mb-3"><input class="form-control form-control-sm" name="q" value="<?=fs_e($q)?>" placeholder="Buscar por posición o nombre"><button class="btn btn-sm btn-primary">Buscar</button></form>
 <?php foreach($rows as $r):if(!isset($rrhh[(int)$r['employee_id']]))continue;if($q!==''&&stripos((string)$r['nombre'],$q)===false&&(string)$r['posicion']!==$q)continue;$eid=(int)$r['employee_id'];$cfg=cert_sign_config($conn,$eid);$cargoRRHH=trim((string)($rrhh[$eid]['cargo']??''));?>
-<form method="post" enctype="multipart/form-data" class="card mb-3"><div class="card-body">
-<?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>">
-<strong><?=fs_e($r['nombre'])?></strong><div class="small text-muted"><?=fs_e($rrhh[$eid]['rango']??'')?> · Posición <?=fs_e($r['posicion'])?></div>
-<label class="form-label small mt-2">Cargo institucional autorizado</label><input class="form-control form-control-sm" name="cargo" required maxlength="180" value="<?=fs_e($cargoRRHH!==''?$cargoRRHH:($cfg['cargo']??''))?>" <?=$cargoRRHH!==''?'readonly':''?>>
-<small class="text-muted d-block"><?=$cargoRRHH!==''?'Cargo de la última acción 18 registrada en RRHH2029. Verifique su vigencia antes de habilitar.':'No hay cargo disponible mediante la consulta autorizada. Puede registrar el cargo autorizado manualmente.'?></small>
-<?php if($cargoUnavailable&&$cargoRRHH===''):?><small class="text-muted d-block">Consulta de acciones de cargo no disponible. El cargo manual se guarda solamente en Certificaciones.</small><?php endif;?>
-<?php if($cargoRRHH!==''):?><small class="text-muted d-block">Acción 18 · <?=fs_e($rrhh[$eid]['cargo_fecha']??'')?></small><?php endif;?>
-<label class="form-label small mt-2">Firma PNG (máximo 2 MB)</label><input type="file" name="firma" accept="image/png" class="form-control form-control-sm" <?=$cfg?'':'required'?>>
-<p class="small text-muted mt-1"><?=$cfg?'Existe una imagen registrada. No se expone su archivo.':'Sin imagen registrada.'?></p>
-<label class="form-check small"><input type="checkbox" name="habilitado" class="form-check-input" <?=$cfg&&!empty($cfg['habilitado'])?'checked':''?>> Habilitar configuración</label>
-<div class="text-end"><button class="btn btn-sm btn-primary">Guardar</button></div></div></form>
-<div class="border rounded p-2 mb-3">
-<div class="small mb-2">Estado: <?=$cfg?(!empty($cfg['habilitado'])?'Activa':'Desactivada'):'Sin firma registrada'?></div>
-<form method="post" class="d-inline-block me-2"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><button name="accion" value="desactivar" class="btn btn-sm btn-outline-secondary" <?=!empty($cfg['habilitado'])?'':'disabled'?>>Desactivar firma</button></form>
-<form method="post" class="d-inline-block"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="small me-2"><input type="checkbox" name="confirmar_eliminar" value="1" required <?=$cfg?'':'disabled'?>> Confirmo eliminar la imagen registrada</label><button name="accion" value="eliminar" class="btn btn-sm btn-outline-danger" <?=$cfg?'':'disabled'?>>Eliminar firma</button></form>
+<article class="fs-card mb-3">
+<div class="fs-head">
+<div class="fs-avatar" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></svg></div>
+<div class="flex-grow-1"><strong><?=fs_e($r['nombre'])?></strong><div class="small text-muted"><?=fs_e($rrhh[$eid]['rango']??'')?> · Posición <?=fs_e($r['posicion'])?></div></div>
+<span class="fs-status <?=$cfg?(!empty($cfg['habilitado'])?'fs-active':'fs-inactive'):''?>"><?=$cfg?(!empty($cfg['habilitado'])?'Activa':'Desactivada'):'Sin firma'?></span>
 </div>
+<form id="fs-save-<?=$eid?>" method="post" enctype="multipart/form-data" class="fs-body mb-0">
+<?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>">
+<div class="fs-fields">
+<div><label class="fs-label" for="fs-cargo-<?=$eid?>">Cargo institucional</label><input id="fs-cargo-<?=$eid?>" class="form-control form-control-sm" name="cargo" required maxlength="180" value="<?=fs_e($cargoRRHH!==''?$cargoRRHH:($cfg['cargo']??''))?>" <?=$cargoRRHH!==''?'readonly':''?>>
+<div class="fs-hint"><?=$cargoRRHH!==''?'RRHH2029 · Acción 18 · '.fs_e($rrhh[$eid]['cargo_fecha']??'').' · Verifique vigencia.':'Cargo manual guardado solo en Certificaciones.'?><?php if($cargoUnavailable&&$cargoRRHH===''):?> Consulta de cargo no disponible.<?php endif;?></div></div>
+<div><label class="fs-label" for="fs-file-<?=$eid?>">Firma PNG · Máx. 2 MB</label><input id="fs-file-<?=$eid?>" type="file" name="firma" accept="image/png" class="form-control form-control-sm" <?=$cfg?'':'required'?>>
+<div class="fs-hint"><?=$cfg?'Imagen registrada en bóveda privada. Seleccione otro PNG para reemplazarla.':'Seleccione la imagen autorizada.'?></div></div>
+</div>
+<label class="form-check small mt-3 mb-0"><input type="checkbox" name="habilitado" class="form-check-input" <?=$cfg&&!empty($cfg['habilitado'])?'checked':''?>> Habilitar configuración</label>
+</form>
+<div class="fs-foot">
+<div class="fs-actions">
+<form method="post" class="m-0"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><button name="accion" value="desactivar" class="btn btn-sm btn-outline-secondary" <?=!empty($cfg['habilitado'])?'':'disabled'?>>Desactivar</button></form>
+<?php if($cfg):?>
+<details class="fs-delete"><summary class="btn btn-sm btn-outline-danger">Eliminar</summary><form method="post" class="mt-2 mb-0"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="fs-confirm"><input type="checkbox" name="confirmar_eliminar" value="1" required> Confirmo eliminar la imagen registrada</label><button name="accion" value="eliminar" class="btn btn-sm btn-danger mt-1">Confirmar eliminación</button></form></details>
+<?php else:?><button type="button" class="btn btn-sm btn-outline-danger" disabled>Eliminar</button><?php endif;?>
+</div>
+<button type="submit" form="fs-save-<?=$eid?>" class="btn btn-sm btn-primary px-4">Guardar</button>
+</div>
+</article>
 <?php endforeach;?>
 <?php foreach($registered as $reg):$eid=(int)$reg['employee_id'];if(isset($rrhh[$eid]))continue;?>
 <div class="border rounded p-3 mb-3"><strong>Firma registrada · ID interno <?=$eid?></strong><div class="small"><?=fs_e($reg['cargo'])?> · <?=$reg['habilitado']?'Activa':'Desactivada'?> · Funcionario no disponible en el directorio actual</div>
