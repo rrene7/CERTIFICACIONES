@@ -10,7 +10,7 @@ $s->bind_param('i',$uid);$s->execute();$ok=$s->get_result()->fetch_assoc();$s->c
 if(!$ok){http_response_code(403);exit('Acceso denegado');}
 header('Cache-Control: private, no-store');
 function fs_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
-$error='';$registered=[];$rows=[];$rrhh=[];$cargoUnavailable=false;$q=trim((string)($_GET['q']??''));
+$error='';$auditRows=[];$registered=[];$rows=[];$rrhh=[];$cargoUnavailable=false;$q=trim((string)($_GET['q']??''));
 try{
     cert_sign_install($conn);
     if($_SERVER['REQUEST_METHOD']==='POST'&&in_array($_POST['accion']??'',['desactivar','eliminar'],true)){
@@ -53,6 +53,7 @@ try{
         }
         header('Location: cert_firmantes.php?resultado='.$action);exit;
     }
+    $auditRows=$conn->query("SELECT employee_id,usuario_admin,accion,sha256,fecha FROM cert_firmantes_auditoria WHERE accion='eliminar' ORDER BY id DESC LIMIT 50")->fetch_all(MYSQLI_ASSOC);
     $registered=$conn->query('SELECT employee_id,cargo,habilitado FROM cert_firmantes_config ORDER BY employee_id')->fetch_all(MYSQLI_ASSOC);
     $rows=cert_directory_role($conn,'firmante');
     if($rows){
@@ -149,9 +150,9 @@ $titulo='Firmantes institucionales';ob_start();
 </style>
 <div class="container py-3 fs-panel">
 <div class="d-flex justify-content-between align-items-center mb-3"><div><div class="fw-bold">Administración de firmas</div><small class="text-muted">Gestiona las firmas autorizadas. La emisión requiere autorización adicional.</small></div><a class="btn btn-sm btn-outline-secondary" href="dashboard.php">Volver</a></div>
-<?php if($error):?><div class="alert alert-warning"><?=fs_e($error)?></div><?php elseif(($_GET['resultado']??'')==='desactivar'):?><div class="alert alert-success">Firma desactivada.</div><?php elseif(($_GET['resultado']??'')==='eliminar'):?><div class="alert alert-success">Firma eliminada.</div><?php elseif(isset($_GET['guardado'])):?><div class="alert alert-success">Configuración guardada.</div><?php endif;?>
-<form method="get" class="d-flex gap-2 mb-3"><input class="form-control form-control-sm" name="q" value="<?=fs_e($q)?>" placeholder="Buscar por posición o nombre"><button class="btn btn-sm btn-primary">Buscar</button></form>
-<?php foreach($rows as $r):if(!isset($rrhh[(int)$r['employee_id']]))continue;if($q!==''&&stripos((string)$r['nombre'],$q)===false&&(string)$r['posicion']!==$q)continue;$eid=(int)$r['employee_id'];$cfg=cert_sign_config($conn,$eid);$cargoRRHH=trim((string)($rrhh[$eid]['cargo']??''));?>
+<?php if($error):?><div class="alert alert-warning"><?=fs_e($error)?></div><?php elseif(($_GET['resultado']??'')==='desactivar'):?><div class="alert alert-success">Firma desactivada.</div><?php elseif(($_GET['resultado']??'')==='eliminar'):?><div class="alert alert-success">Firma eliminada definitivamente. La operación quedó auditada.</div><?php elseif(isset($_GET['guardado'])):?><div class="alert alert-success">Configuración guardada.</div><?php endif;?>
+<form method="get" class="d-flex gap-2 mb-3"><input class="form-control form-control-sm" name="q" value="<?=fs_e($q)?>" placeholder="Buscar funcionario por posición o nombre para registrar firma"><button class="btn btn-sm btn-primary">Buscar / registrar</button><a class="btn btn-sm btn-outline-secondary" href="cert_firmantes.php">Registradas</a></form>
+<?php foreach($rows as $r):if(!isset($rrhh[(int)$r['employee_id']]))continue;if($q!==''&&stripos((string)$r['nombre'],$q)===false&&(string)$r['posicion']!==$q)continue;$eid=(int)$r['employee_id'];$cfg=cert_sign_config($conn,$eid);if(!$cfg&&$q==='')continue;$cargoRRHH=trim((string)($rrhh[$eid]['cargo']??''));?>
 <article class="fs-card mb-3">
 <div class="fs-head">
 <div class="fs-avatar" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></svg></div>
@@ -172,7 +173,7 @@ $titulo='Firmantes institucionales';ob_start();
 <div class="fs-actions">
 <form method="post" class="m-0"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><button name="accion" value="desactivar" class="btn btn-sm btn-outline-secondary" <?=!empty($cfg['habilitado'])?'':'disabled'?>>Desactivar</button></form>
 <?php if($cfg):?>
-<details class="fs-delete"><summary class="btn btn-sm btn-outline-danger">Eliminar</summary><form method="post" class="mt-2 mb-0"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="fs-confirm"><input type="checkbox" name="confirmar_eliminar" value="1" required> Confirmo eliminar la imagen registrada</label><button name="accion" value="eliminar" class="btn btn-sm btn-danger mt-1">Confirmar eliminación</button></form></details>
+<details class="fs-delete"><summary class="btn btn-sm btn-outline-danger">Eliminar firma</summary><form method="post" class="mt-2 mb-0"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="fs-confirm"><input type="checkbox" name="confirmar_eliminar" value="1" required> Confirmo borrar definitivamente la firma y su configuración</label><button name="accion" value="eliminar" class="btn btn-sm btn-danger mt-1">Eliminar definitivamente</button></form></details>
 <?php else:?><button type="button" class="btn btn-sm btn-outline-danger" disabled>Eliminar</button><?php endif;?>
 </div>
 <button type="submit" form="fs-save-<?=$eid?>" class="btn btn-sm btn-primary px-4">Guardar</button>
@@ -184,6 +185,12 @@ $titulo='Firmantes institucionales';ob_start();
 <form method="post" class="d-inline-block me-2 mt-2"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><button name="accion" value="desactivar" class="btn btn-sm btn-outline-secondary" <?=$reg['habilitado']?'':'disabled'?>>Desactivar firma</button></form>
 <form method="post" class="d-inline-block mt-2"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="small me-2"><input type="checkbox" name="confirmar_eliminar" value="1" required> Confirmo eliminar la imagen registrada</label><button name="accion" value="eliminar" class="btn btn-sm btn-outline-danger">Eliminar firma</button></form></div>
 <?php endforeach;?>
+<?php if(!$registered&&$q===''):?><div class="border rounded p-3 text-muted small mb-3">No hay firmas registradas. Busque un funcionario por nombre o posición para registrar una nueva firma.</div><?php endif;?>
+<details class="fs-card mb-3"><summary class="fs-head" style="cursor:pointer">Historial de eliminaciones · últimas 50</summary><div class="fs-body">
+<?php if(!$auditRows):?><p class="small text-muted mb-0">No hay eliminaciones registradas.</p><?php else:?>
+<div class="table-responsive"><table class="table table-sm small mb-0"><thead><tr><th>Fecha</th><th>Funcionario (ID)</th><th>Administrador (ID)</th><th>Acción</th><th>Huella SHA-256</th></tr></thead><tbody>
+<?php foreach($auditRows as $event):?><tr><td><?=fs_e($event['fecha'])?></td><td><?=fs_e($event['employee_id'])?></td><td><?=fs_e($event['usuario_admin'])?></td><td>Eliminada</td><td><code style="overflow-wrap:anywhere"><?=fs_e($event['sha256'])?></code></td></tr><?php endforeach;?>
+</tbody></table></div><?php endif;?></div></details>
 <p class="small text-muted">Para nuevas configuraciones solo aparecen funcionarios activos con rol de firmante. La autenticación adicional y la emisión definitiva permanecen pendientes.</p>
 </div>
 <?php $contenido=ob_get_clean();include __DIR__.'/plantilla.php';?>
