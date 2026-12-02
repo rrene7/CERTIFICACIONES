@@ -110,7 +110,17 @@ try {
     header('Content-Type: application/pdf');header('X-Content-Type-Options: nosniff');header('Content-Disposition: inline; filename="borrador-'.$id.'.pdf"');echo $draft['pdf'];exit;
  }
  $error='';
- if($_SERVER['REQUEST_METHOD']==='POST'){
+ if($_SERVER['REQUEST_METHOD']==='POST'&&$canReview){
+    if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
+    try{
+       $act=(string)($_POST['accion']??'');
+       if($act==='remitir_firma'&&$structured&&$stale)throw new DomainException('El cálculo laboral no está actualizado. Devuelva al analista.');
+       if($act==='remitir_firma'&&($_POST['aprobado']??'')!=='1')throw new DomainException('Confirme la revisión del documento.');
+       cert_work_review($conn,$id,(int)($_POST['version']??0),$act,(int)($_POST['firmante']??0),trim((string)($_POST['nota']??'')),$snapshot);
+       header('Location: panel.php?tab=revisor&ok=1');exit;
+    }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){error_log('Certificaciones: revisión '.get_class($e));$error='No se pudo registrar la revisión.';}
+ }
+ if($_SERVER['REQUEST_METHOD']==='POST'&&$canEdit){
     if(!$canEdit||!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
     $body='';$action=(string)($_POST['accion']??'');$target=(int)($_POST['revisor']??0);$version=(int)($_POST['version']??0);
     try{
@@ -172,6 +182,14 @@ try {
  }
  if($structured&&$error){$motivo=(string)($_POST['motivo']??'');$iniciales=(string)($_POST['iniciales']??'');}
  $revisores=$canEdit?cert_directory_role($conn,'revisor'):[];
+ $firmantes=$canReview?array_values(array_filter(cert_directory_role($conn,'firmante'),static fn($f)=>(int)$f['employee_id']!==$eid&&(int)$f['employee_id']!==(int)$r['analista_id'])):[];
+ $history=[];
+ $s=$conn->prepare("SELECT actor_id,accion,observacion,fecha FROM cert_flujo_auditoria WHERE solicitud_id=? ORDER BY id DESC LIMIT 30");
+ $s->bind_param('i',$id);$s->execute();$history=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
+ $actorNames=[];
+ $ids=array_values(array_unique(array_map(static fn($h)=>(int)$h['actor_id'],$history)));
+ if($ids){try{$hp=cert_directory_db();$hq=$hp->prepare("SELECT id,CONCAT_WS(' ',first_name,last_name) nombre FROM employees WHERE id IN (".implode(',',array_fill(0,count($ids),'?')).")");$hq->execute($ids);foreach($hq->fetchAll(PDO::FETCH_ASSOC) as $h)$actorNames[(int)$h['id']]=$h['nombre'];}catch(Throwable $ex){error_log('Certificaciones: responsables de historial no disponibles');}}
+
 
 }catch(Throwable $e){error_log('Certificaciones: elaboración '.get_class($e));http_response_code(503);exit('Área de elaboración no disponible');}
 include __DIR__.'/../../../header.php';
@@ -180,8 +198,21 @@ include __DIR__.'/../../../header.php';
 <div class="d-flex justify-content-between align-items-center mb-3"><div><h4 style="color:#003366"><?= $canEdit?'Elaborar certificación':'Revisar borrador' ?></h4><small class="text-muted">Solicitud #<?=$id?> · <?=el_e($r['tipo_certificacion'])?></small></div><a href="panel.php?tab=<?=$canEdit?'analista':'revisor'?>" class="btn btn-sm btn-outline-secondary">Volver</a></div>
 <?php if($error):?><div class="alert alert-warning py-2"><?=el_e($error)?></div><?php elseif(isset($_GET['ok'])):?><div class="alert alert-success py-2">Borrador guardado.</div><?php endif;?>
 <div class="row g-3"><div class="col-lg-4"><div class="row g-3"><div class="col-12"><div class="card mb-3"><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><hr><strong>Información laboral</strong><p class="mb-1">Ingreso: <?=el_e($persona['fecha_inicio']??'Pendiente')?></p><p class="mb-1">Tiempo registrado: <?=el_e($persona['tiempo_laborado']??'Pendiente')?></p><p class="mb-1">Servicio: <?=el_e($persona['tipo_servicios']??'Pendiente')?></p><p class="mb-1">Fecha del cálculo: <?=el_e($persona['medicion_servicio']['calculated_at']??'Sin medición disponible')?></p><small>Verifique la vigencia y equivalencia del tiempo registrado antes de certificar.</small><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div></div></div>
-<div class="col-12"><div class="card"><div class="card-header bg-primary text-white py-2">Borrador de certificación</div><div class="card-body">
-<p class="small text-muted">Hoja institucional común. <?php if($initial!==null):?>Formato preliminar cargado automáticamente. Los campos entre dobles llaves requieren información verificada antes de enviar.<?php else:?>Formato específico pendiente de recepción.<?php endif;?> El PDF no tiene validez oficial.</p>
+<div class="col-12"><div class="card"><div class="card-header bg-primary text-white py-2"><?=$canReview?'Control de revisión':'Borrador de certificación'?></div><div class="card-body">
+<?php if($canReview):?>
+<?php if($draft):?>
+<p class="small text-muted">Revise el PDF guardado, versión <?=(int)$draft['version']?>. El contenido no puede editarse desde esta etapa.</p>
+<?php if($savedReference!==''):?><p class="small mb-2"><strong>Correspondencia:</strong> <?=el_e($savedReference)?></p><?php endif;?>
+<form method="post" class="mb-3"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)$draft['version']?>">
+<label class="form-label small">Firmante institucional</label><select name="firmante" class="form-select form-select-sm mb-2" required><option value="">Seleccione firmante</option><?php foreach($firmantes as $f):?><option value="<?=(int)$f['employee_id']?>"><?=el_e($f['nombre'])?> · <?=el_e($f['posicion'])?></option><?php endforeach;?></select>
+<?php if(!$firmantes):?><p class="small text-muted">No hay firmantes activos habilitados distintos del analista y revisor.</p><?php endif;?>
+<div class="form-check mb-2"><input type="checkbox" name="aprobado" value="1" id="rev-approved" class="form-check-input" required><label for="rev-approved" class="form-check-label small">He revisado y apruebo esta versión.</label></div>
+<button name="accion" value="remitir_firma" class="btn btn-sm btn-primary w-100" <?=!$firmantes?'disabled':''?>>Aprobar y enviar a firma</button></form>
+<hr><form method="post"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)$draft['version']?>">
+<label class="form-label small">Observaciones para el analista</label><textarea name="nota" class="form-control form-control-sm mb-2" rows="3" maxlength="1000" required placeholder="Indique las correcciones necesarias"></textarea>
+<button name="accion" value="corregir" class="btn btn-sm btn-outline-secondary w-100">Devolver al analista</button></form>
+<?php else:?><p class="small text-muted">No existe un borrador guardado.</p><?php endif;?>
+<?php else:?><p class="small text-muted">Hoja institucional común. <?php if($initial!==null):?>Formato preliminar cargado automáticamente. Los campos entre dobles llaves requieren información verificada antes de enviar.<?php else:?>Formato específico pendiente de recepción.<?php endif;?> El PDF no tiene validez oficial.</p>
 <form method="post" id="cert-editor"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><input type="hidden" name="hash_datos" value="<?=el_e($snapshot)?>"><?php if($canEdit):?><div class="form-check mb-3"><input type="checkbox" class="form-check-input" name="validado" id="cert-validado" value="1" <?=$validated?'checked':''?> <?=$persona?'':'disabled'?>><label class="form-check-label small" for="cert-validado">He verificado los datos de RRHH2029 y el respaldo del documento.</label></div><?php endif;?><?php if($canEdit):?><label class="form-label small">Referencia de correspondencia (propuesta)</label><input name="referencia" class="form-control form-control-sm mb-2" maxlength="57" value="<?=el_e($reference)?>" placeholder="DIREH/DEP-006/<?=el_e(substr($today,0,4))?>" style="text-transform:uppercase"><small class="text-muted d-block mb-2">Dirección / Departamento - número / año. Su asignación oficial requiere control de correspondencia.</small><?php endif;?><?php if($structured&&$canEdit):?>
 <?php if($stale):?><div class="alert alert-warning small py-2">El cálculo laboral no corresponde al día de hoy. Puede guardar el borrador, pero debe actualizar la medición en RRHH2029 antes de enviarlo.</div><?php endif;?>
 <label class="form-label small">Motivo del trámite</label><input name="motivo" class="form-control form-control-sm mb-2" maxlength="300" value="<?=el_e($motivo)?>" placeholder="Transcribir de la solicitud original">
@@ -191,11 +222,13 @@ include __DIR__.'/../../../header.php';
 <?php else:?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($error&&$canEdit?(string)($_POST['contenido']??''):($savedContent??$initial??''))?></textarea><?php endif;?>
 <?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>"><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
 <div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$draft):?><button id="cert-send" name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
-</form></div></div></div></div></div>
+</form><?php endif;?>
+<hr><details <?=$canEdit&&($history[0]['accion']??'')==='corregir'?'open':''?>><summary class="small fw-semibold">Historial de la solicitud</summary>
+<?php $actions=['corregir'=>'Devuelto al analista','remitir_firma'=>'Aprobado y enviado a firma','guardar_borrador'=>'Borrador guardado','elaborar'=>'Enviado a revisión'];foreach($history as $h):?><div class="small border-bottom py-2"><strong><?=el_e($actions[$h['accion']]??$h['accion'])?></strong><div><?=el_e($actorNames[(int)$h['actor_id']]??('Funcionario #'.$h['actor_id']))?> · <?=el_e($h['fecha'])?></div><?php if(trim($h['observacion'])!==''):?><div style="white-space:pre-wrap"><?=el_e($h['observacion'])?></div><?php endif;?></div><?php endforeach;?></details></div></div></div></div></div>
 <div class="col-lg-8">
 <div class="card shadow-sm"><div class="card-header bg-primary text-white d-flex align-items-center justify-content-between flex-wrap gap-2"><span><i class="fa-solid fa-file-pdf me-2"></i>Vista previa del documento</span><span class="small" id="cert-preview-status" role="status" aria-live="polite"><?= $canEdit?'Preparando vista previa':'Borrador guardado' ?></span></div>
 <div class="card-body p-2" style="background:#e9edf2">
-<iframe id="cert-preview-frame" title="Vista previa PDF de la certificación" referrerpolicy="no-referrer" style="display:block;width:100%;height:clamp(560px,85vh,1100px);border:0;background:white" <?php if(!$canEdit&&$draft):?>src="?id=<?=$id?>&amp;vista=1"<?php endif;?>></iframe>
+<iframe id="cert-preview-frame" title="Vista previa PDF de la certificación" referrerpolicy="no-referrer" style="display:block;width:100%;height:clamp(560px,85vh,1100px);border:0;background:white" <?php if(!$canEdit&&$draft):?>src="?id=<?=$id?>&amp;vista=1#toolbar=0&amp;navpanes=0&amp;view=FitH"<?php endif;?>></iframe>
 <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 p-2">
 <small class="text-muted">Tamaño carta · Borrador sin validez oficial</small>
 <?php if($canEdit):?><button type="button" id="cert-refresh" class="btn btn-sm btn-outline-primary">Actualizar vista</button><a id="cert-open-preview" class="btn btn-sm btn-outline-secondary disabled" target="_blank" rel="noopener" aria-disabled="true">Abrir PDF</a><?php endif;?>
