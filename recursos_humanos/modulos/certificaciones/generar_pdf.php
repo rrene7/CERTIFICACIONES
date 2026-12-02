@@ -30,6 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !csrf_verify($_POST['csrf_token'] ?
 }
 
 require_once __DIR__.'/rrhh_peticionario.php';
+require_once __DIR__.'/catalogo.php';
 try { $peticionario = cert_rrhh_peticionario($conn); }
 catch (Throwable $e) { error_log('Certificaciones: consulta RRHH no disponible'); $peticionario = null; }
 if (!$peticionario) { http_response_code(403); exit('No se pudo verificar su vinculación con RRHH2029.'); }
@@ -58,11 +59,7 @@ $numero_correspondencia = 'CORR-' . date('Y') . '-' . str_pad((string)rand(1,999
 // Formato institucional de solicitud, basado en el documento original.
 function cert_text($v) { return iconv('UTF-8', 'Windows-1252//TRANSLIT', (string)$v); }
 function cert_limit($v,$n) { return mb_substr(trim((string)$v),0,$n,'UTF-8'); }
-$catalogo = [
- 'Pago de Vacaciones Acumuladas','Copias Autenticadas','Hoja Mecanizada',
- 'Copias de Formato de Evaluación','Certificación de Puntajes de Evaluación',
- 'Certificación de Tiempos de Labores (Acciones de Personal)','Otros'
-];
+$catalogo = array_merge(cert_catalogo_tipos(), ['Otros', 'Certificación de Puntajes de Evaluación']);
 $uid=(int)($_SESSION['usuario_id'] ?? 0);
 if (!$uid || !in_array($tipo,$catalogo,true) || trim($nombre)==='' || trim($cedula)==='' || !in_array($estado,['Activo','Jubilado','Inactivo','Q.E.P.D.','Parentesco'],true)) {
     http_response_code(422); exit('Complete los datos requeridos de la solicitud.');
@@ -92,14 +89,28 @@ $pdf->Ln(4);
 $pdf->Cell(0,5,cert_text('Señor Director:'),0,1);
 $pdf->MultiCell(0,5,cert_text('Con muestras de respeto, solicito, de no mediar inconveniente, la siguiente certificación:'),0,'L');
 $pdf->Ln(2);
-foreach ($catalogo as $op) {
-    if ($op==='Otros') continue;
+// Mantener el formulario original y agregar la selección ampliada sin aumentar su altura.
+$opcionesOriginales = [
+ 'Pago de Vacaciones Acumuladas','Copias Autenticadas','Hoja Mecanizada',
+ 'Copias de Formato de Evaluación','Certificación de Puntajes de Evaluación',
+ 'Certificación de Tiempos de Labores (Acciones de Personal)'
+];
+if (in_array($tipo, ['Certificación de puntajes — Activos','Certificación de puntajes — Inactivos'], true)) {
+    $opcionesOriginales[4] = $tipo;
+}
+if (!in_array($tipo,$opcionesOriginales,true)) {
+    // Para los nuevos tipos, sustituir la lista impresa por la selección explícita,
+    // sin alterar el encabezado, datos, firma ni pie de página.
+    $opcionesOriginales = [$tipo];
+}
+foreach ($opcionesOriginales as $op) {
     $x=$pdf->GetX();$y=$pdf->GetY();
     $pdf->Rect($x,$y+1,4,4);
     if ($tipo===$op) { $pdf->Line($x+.6,$y+3,$x+1.6,$y+4);$pdf->Line($x+1.6,$y+4,$x+3.5,$y+1.5); }
     $pdf->SetX($x+7);
     $pdf->Cell(0,6,cert_text($op),0,1);
 }
+if (count($opcionesOriginales)===1) $pdf->Ln(30);
 $pdf->Ln(3);
 // Campos de ancho fijo: las etiquetas y los valores mantienen su alineación.
 function cert_field($pdf,$x,$y,$w,$label,$value,$labelWidth=0) {
