@@ -105,6 +105,7 @@ include __DIR__.'/../../../header.php';
 <?php if($tab==='recepcion'):?><form method="post" class="d-grid gap-1 mt-2"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><input name="nota" required maxlength="1000" class="form-control form-control-sm" placeholder="Motivo de devolución"><button name="accion" value="devolver_solicitud" class="btn btn-sm btn-outline-secondary">Devolver</button></form><?php endif;?></details>
 <?php elseif($tab==='analista'&&$stage==='asignada'):?><a class="btn btn-sm btn-primary" href="elaborar.php?id=<?=$id?>"><i class="fa-solid fa-file-pen me-1"></i> Elaborar</a>
 <?php elseif($tab==='revisor'&&$stage==='revision'):?><a class="btn btn-sm btn-outline-primary" href="elaborar.php?id=<?=$id?>">Revisar borrador</a>
+<?php elseif($tab==='firmante'&&$stage==='firma'):?><a class="btn btn-sm btn-primary" href="elaborar.php?id=<?=$id?>">Revisar para firma</a>
 <?php elseif($tab==='mis'&&$r['archivo_pdf']&&in_array($r['estado'],['completada'],true)):?><a class="btn btn-sm btn-outline-success" href="documento.php?id=<?=$id?>&final=1">Certificación</a>
 <?php else:?><span class="text-muted small">—</span><?php endif;?>
 </td></tr>
