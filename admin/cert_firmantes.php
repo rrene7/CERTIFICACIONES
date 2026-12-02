@@ -140,13 +140,11 @@ $titulo='Firmantes institucionales';ob_start();
 <p class="small text-muted mt-1"><?=$cfg?'Existe una imagen registrada. No se expone su archivo.':'Sin imagen registrada.'?></p>
 <label class="form-check small"><input type="checkbox" name="habilitado" class="form-check-input" <?=$cfg&&!empty($cfg['habilitado'])?'checked':''?>> Habilitar configuración</label>
 <div class="text-end"><button class="btn btn-sm btn-primary">Guardar</button></div></div></form>
-<?php if($cfg):?>
 <div class="border rounded p-2 mb-3">
-<div class="small mb-2">Estado: <?=$cfg['habilitado']?'Activa':'Desactivada'?></div>
-<form method="post" class="d-inline-block me-2"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><button name="accion" value="desactivar" class="btn btn-sm btn-outline-secondary" <?=$cfg['habilitado']?'':'disabled'?>>Desactivar firma</button></form>
-<form method="post" class="d-inline-block"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="small me-2"><input type="checkbox" name="confirmar_eliminar" value="1" required> Confirmo eliminar la imagen registrada</label><button name="accion" value="eliminar" class="btn btn-sm btn-outline-danger">Eliminar firma</button></form>
+<div class="small mb-2">Estado: <?=$cfg?(!empty($cfg['habilitado'])?'Activa':'Desactivada'):'Sin firma registrada'?></div>
+<form method="post" class="d-inline-block me-2"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><button name="accion" value="desactivar" class="btn btn-sm btn-outline-secondary" <?=!empty($cfg['habilitado'])?'':'disabled'?>>Desactivar firma</button></form>
+<form method="post" class="d-inline-block"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="small me-2"><input type="checkbox" name="confirmar_eliminar" value="1" required <?=$cfg?'':'disabled'?>> Confirmo eliminar la imagen registrada</label><button name="accion" value="eliminar" class="btn btn-sm btn-outline-danger" <?=$cfg?'':'disabled'?>>Eliminar firma</button></form>
 </div>
-<?php endif;?>
 <?php endforeach;?>
 <?php foreach($registered as $reg):$eid=(int)$reg['employee_id'];if(isset($rrhh[$eid]))continue;?>
 <div class="border rounded p-3 mb-3"><strong>Firma registrada · ID interno <?=$eid?></strong><div class="small"><?=fs_e($reg['cargo'])?> · <?=$reg['habilitado']?'Activa':'Desactivada'?> · Funcionario no disponible en el directorio actual</div>
