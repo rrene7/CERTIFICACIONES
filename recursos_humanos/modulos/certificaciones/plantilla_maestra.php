@@ -27,7 +27,7 @@ function cert_master_text(string $value): string {
     if($s===false)throw new DomainException('Texto no compatible con PDF');
     return $s;
 }
-function cert_master_pdf(array $r,string $body): string {
+function cert_master_pdf(array $r,string $body,?array $signer=null): string {
     $reference='';
     if(preg_match('~^\[\[REF:([A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4})\]\]\n\n~',$body,$m)){
         $reference=$m[1];$body=substr($body,strlen($m[0]));
@@ -50,6 +50,12 @@ function cert_master_pdf(array $r,string $body): string {
         $line=trim($paragraph);
         if($line==='')continue;
         if(mb_strtolower($line,'UTF-8')==='atentamente,')$p->Ln(9);
+        if($signer!==null&&$line==='Firmante institucional pendiente de asignación.'){
+            $p->Ln(15);
+            $p->SetFont('Arial','B',11);$p->MultiCell(0,5.4,cert_master_text($signer['nombre']),0,'C');
+            $p->SetFont('Arial','',11);$p->MultiCell(0,5.4,cert_master_text($signer['rango']),0,'C');
+            $p->MultiCell(0,5.4,cert_master_text($signer['cargo']),0,'C');$p->Ln(3);continue;
+        }
         if(str_starts_with($line,'Firmante institucional'))$p->Ln(15);
         if(str_starts_with($line,'Iniciales de control:')){
             $p->Ln(4);$p->SetFont('Arial','',8);
