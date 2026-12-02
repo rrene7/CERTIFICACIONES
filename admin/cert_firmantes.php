@@ -123,10 +123,27 @@ try{
         header('Location: cert_firmantes.php?guardado=1');exit;
     }
 }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){error_log('Certificaciones: configuración firma '.get_class($e));$error='No se pudo cargar o guardar la configuración.';}
+$total=count($registered);$active=count(array_filter($registered,static fn($r)=>!empty($r['habilitado'])));$shown=0;
 $titulo='Firmantes institucionales';ob_start();
 ?>
 <style>
-.fs-panel{max-width:1050px;margin:auto;color:#18324d}
+.fs-panel{max-width:1120px;margin:auto;color:#18324d}
+.fs-panel .fs-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}
+.fs-panel .fs-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.fs-panel .fs-kpi{border:1px solid #dce5ef;background:#fff;border-radius:12px;padding:13px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.fs-panel .fs-kpi strong{font-size:25px;line-height:1.2;color:#123b65;font-variant-numeric:tabular-nums}
+.fs-panel .fs-kpi span{font-size:12px;color:#52677d}
+.fs-panel .fs-search{display:flex;gap:8px;align-items:center;margin:0}
+.fs-panel .fs-search input{flex:1;min-width:0;height:36px}
+.fs-panel .fs-search .btn{white-space:nowrap}
+.fs-panel .fs-empty{text-align:center;padding:28px 16px}
+.fs-panel .fs-empty-icon{width:50px;height:50px;border-radius:14px;background:#e9f0f8;color:#245582;display:grid;place-items:center;margin:0 auto 12px}
+.fs-panel .fs-section{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 0 10px}
+.fs-panel .fs-audit summary{cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.fs-panel .fs-audit summary::-webkit-details-marker{display:none}
+.fs-panel .fs-audit .fs-chevron{transition:transform .15s}
+.fs-panel .fs-audit[open] .fs-chevron{transform:rotate(180deg)}
+@media(max-width:600px){.fs-panel .fs-kpis{gap:6px}.fs-panel .fs-kpi{padding:10px;flex-direction:column;align-items:flex-start}.fs-panel .fs-search{flex-wrap:wrap}.fs-panel .fs-search input{flex-basis:100%}.fs-panel .fs-toolbar{align-items:flex-start}}
 .fs-panel .fs-card{border:1px solid #dce5ef;border-radius:14px;overflow:hidden;background:#fff;box-shadow:0 3px 14px rgba(18,49,80,.045)}
 .fs-panel .fs-head{display:flex;align-items:center;gap:12px;padding:16px 18px;background:#f6f9fc;border-bottom:1px solid #e5edf5}
 .fs-panel .fs-avatar{width:42px;height:42px;flex:0 0 42px;border-radius:12px;background:#e1ebf8;color:#124d87;display:grid;place-items:center;font-size:19px}
@@ -149,10 +166,12 @@ $titulo='Firmantes institucionales';ob_start();
 @media(max-width:700px){.fs-panel .fs-fields{grid-template-columns:1fr}.fs-panel .fs-head{flex-wrap:wrap}.fs-panel .fs-status{margin-left:0}.fs-panel .fs-foot{align-items:flex-start}.fs-panel .fs-body,.fs-panel .fs-head,.fs-panel .fs-foot{padding:12px}}
 </style>
 <div class="container py-3 fs-panel">
-<div class="d-flex justify-content-between align-items-center mb-3"><div><div class="fw-bold">Administración de firmas</div><small class="text-muted">Gestiona las firmas autorizadas. La emisión requiere autorización adicional.</small></div><a class="btn btn-sm btn-outline-secondary" href="dashboard.php">Volver</a></div>
+<div class="fs-toolbar"><div><div class="fw-bold" style="font-size:17px">Administración de firmas</div><div class="small text-muted">Registro, control y trazabilidad institucional.</div></div><a class="btn btn-sm btn-outline-secondary" href="dashboard.php">Volver</a></div>
+<div class="fs-kpis"><div class="fs-kpi"><span>Registradas</span><strong><?=$total?></strong></div><div class="fs-kpi"><span>Activas</span><strong><?=$active?></strong></div><div class="fs-kpi"><span>Desactivadas</span><strong><?=$total-$active?></strong></div></div>
 <?php if($error):?><div class="alert alert-warning"><?=fs_e($error)?></div><?php elseif(($_GET['resultado']??'')==='desactivar'):?><div class="alert alert-success">Firma desactivada.</div><?php elseif(($_GET['resultado']??'')==='eliminar'):?><div class="alert alert-success">Firma eliminada definitivamente. La operación quedó auditada.</div><?php elseif(isset($_GET['guardado'])):?><div class="alert alert-success">Configuración guardada.</div><?php endif;?>
-<form method="get" class="d-flex gap-2 mb-3"><input class="form-control form-control-sm" name="q" value="<?=fs_e($q)?>" placeholder="Buscar funcionario por posición o nombre para registrar firma"><button class="btn btn-sm btn-primary">Buscar / registrar</button><a class="btn btn-sm btn-outline-secondary" href="cert_firmantes.php">Registradas</a></form>
-<?php foreach($rows as $r):if(!isset($rrhh[(int)$r['employee_id']]))continue;if($q!==''&&stripos((string)$r['nombre'],$q)===false&&(string)$r['posicion']!==$q)continue;$eid=(int)$r['employee_id'];$cfg=cert_sign_config($conn,$eid);if(!$cfg&&$q==='')continue;$cargoRRHH=trim((string)($rrhh[$eid]['cargo']??''));?>
+<div class="fs-card fs-body mb-3"><form method="get" class="fs-search"><input class="form-control form-control-sm" name="q" aria-label="Buscar funcionario" value="<?=fs_e($q)?>" placeholder="Nombre o posición"><button class="btn btn-sm btn-primary px-3">Buscar funcionario</button><?php if($q!==''):?><a class="btn btn-sm btn-outline-secondary" href="cert_firmantes.php">Ver registradas</a><?php endif;?></form><div class="fs-hint">Busque un funcionario habilitado como firmante para registrar o actualizar su firma.</div></div>
+<div class="fs-section"><strong><?=$q!==''?'Resultados de búsqueda':'Firmas registradas'?></strong><span class="small text-muted"><?=$q===''?$total.' en total':''?></span></div>
+<?php foreach($rows as $r):if(!isset($rrhh[(int)$r['employee_id']]))continue;if($q!==''&&stripos((string)$r['nombre'],$q)===false&&(string)$r['posicion']!==$q)continue;$eid=(int)$r['employee_id'];$cfg=cert_sign_config($conn,$eid);if(!$cfg&&$q==='')continue;$shown++;$cargoRRHH=trim((string)($rrhh[$eid]['cargo']??''));?>
 <article class="fs-card mb-3">
 <div class="fs-head">
 <div class="fs-avatar" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></svg></div>
@@ -180,13 +199,13 @@ $titulo='Firmantes institucionales';ob_start();
 </div>
 </article>
 <?php endforeach;?>
-<?php foreach($registered as $reg):$eid=(int)$reg['employee_id'];if(isset($rrhh[$eid]))continue;?>
+<?php foreach($registered as $reg):$eid=(int)$reg['employee_id'];if(isset($rrhh[$eid]))continue;if($q!=='')continue;$shown++;?>
 <div class="border rounded p-3 mb-3"><strong>Firma registrada · ID interno <?=$eid?></strong><div class="small"><?=fs_e($reg['cargo'])?> · <?=$reg['habilitado']?'Activa':'Desactivada'?> · Funcionario no disponible en el directorio actual</div>
 <form method="post" class="d-inline-block me-2 mt-2"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><button name="accion" value="desactivar" class="btn btn-sm btn-outline-secondary" <?=$reg['habilitado']?'':'disabled'?>>Desactivar firma</button></form>
 <form method="post" class="d-inline-block mt-2"><?=csrf_input()?><input type="hidden" name="employee_id" value="<?=$eid?>"><label class="small me-2"><input type="checkbox" name="confirmar_eliminar" value="1" required> Confirmo eliminar la imagen registrada</label><button name="accion" value="eliminar" class="btn btn-sm btn-outline-danger">Eliminar firma</button></form></div>
 <?php endforeach;?>
-<?php if(!$registered&&$q===''):?><div class="border rounded p-3 text-muted small mb-3">No hay firmas registradas. Busque un funcionario por nombre o posición para registrar una nueva firma.</div><?php endif;?>
-<details class="fs-card mb-3"><summary class="fs-head" style="cursor:pointer">Historial de eliminaciones · últimas 50</summary><div class="fs-body">
+<?php if(!$shown&&!$error):?><div class="fs-card fs-empty mb-3"><div class="fs-empty-icon" aria-hidden="true"><svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 20h16M5 15l3 2 11-11-3-3L5 14z"/></svg></div><strong><?=$q===''?'Todavía no hay firmas registradas':'No se encontraron firmantes'?></strong><div class="small text-muted mt-1"><?=$q===''?'Utilice el buscador para registrar la primera firma autorizada.':'Verifique el nombre, la posición y el rol de firmante.'?></div></div><?php endif;?>
+<details class="fs-card fs-audit mb-3"><summary class="fs-head"><div><strong>Historial de eliminaciones</strong><div class="fs-hint">Auditoría · últimos 50 registros</div></div><div class="d-flex align-items-center gap-2"><span class="small text-muted"><?=count($auditRows)?></span><svg class="fs-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></summary><div class="fs-body">
 <?php if(!$auditRows):?><p class="small text-muted mb-0">No hay eliminaciones registradas.</p><?php else:?>
 <div class="table-responsive"><table class="table table-sm small mb-0"><thead><tr><th>Fecha</th><th>Funcionario (ID)</th><th>Administrador (ID)</th><th>Acción</th><th>Huella SHA-256</th></tr></thead><tbody>
 <?php foreach($auditRows as $event):?><tr><td><?=fs_e($event['fecha'])?></td><td><?=fs_e($event['employee_id'])?></td><td><?=fs_e($event['usuario_admin'])?></td><td>Eliminada</td><td><code style="overflow-wrap:anywhere"><?=fs_e($event['sha256'])?></code></td></tr><?php endforeach;?>
