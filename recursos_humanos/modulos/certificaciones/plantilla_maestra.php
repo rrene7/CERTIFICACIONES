@@ -33,11 +33,21 @@ function cert_master_pdf(array $r,string $body): string {
     $p->SetFont('Arial','',11);
     $p->Cell(0,5,cert_master_text('Panamá, '.(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('d/m/Y')),0,1,'R');
     $p->Cell(0,5,cert_master_text('Sin consecutivo oficial · Solicitud N.º '.$r['id']),0,1,'R');
-    $p->Ln(6);
-    $p->Ln(5);$p->SetFont('Arial','B',12);
-    $p->MultiCell(0,6,cert_master_text($r['tipo_certificacion']),0,'C');
-    $p->Ln(5);$p->SetFont('Arial','',11);
-    $p->MultiCell(0,5.8,cert_master_text($body),0,'J');
+    $p->Ln(9);
+    $corporativa=in_array($r['tipo_certificacion'],['Policía activo','Policía inactivo','MNJ activo','MNJ inactivo','SIACAP','Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true);
+    if($r['tipo_certificacion']==='SIACAP'){
+        $p->SetFont('Arial','B',12);$p->Cell(0,6,'SIACAP',0,1,'C');$p->Ln(3);
+    }elseif(!$corporativa && !preg_match('/^Certificación de puntajes/u',$r['tipo_certificacion']) && !in_array($r['tipo_certificacion'],['DRP','Ficha CSS','Prestaciones CSS','Desglose salarial'],true)){
+        $p->SetFont('Arial','B',12);$p->MultiCell(0,6,cert_master_text($r['tipo_certificacion']),0,'C');$p->Ln(3);
+    }
+    foreach(preg_split('/\R{2,}/u',trim($body)) as $paragraph){
+        $line=trim($paragraph);
+        if($line==='')continue;
+        $center=in_array(mb_strtoupper($line,'UTF-8'),['A QUIEN CONCIERNE:','CERTIFICA:'],true);
+        $p->SetFont('Arial',$center?'B':'',11);
+        $p->MultiCell(0,5.4,cert_master_text($line),0,$center?'C':'J');
+        $p->Ln(3);
+    }
     $p->Ln(7);
     $p->SetFont('Arial','',10);$p->MultiCell(0,5,cert_master_text('Pendiente de revisión y firma institucional.'),0,'L');
     if($p->PageNo()!==1)throw new DomainException('El documento excede una página carta. Reduzca el contenido.');
