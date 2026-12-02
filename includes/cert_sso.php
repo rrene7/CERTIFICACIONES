@@ -61,6 +61,20 @@ function cert_sso_reference(mysqli $db,array $u): int {
     }catch(Throwable $e){$db->rollback();throw $e;}
 }
 
+/** Administración SSO explícita, exclusivamente configurada en Certificaciones. */
+function cert_sso_admin_install(mysqli $db): void {
+    $db->query("CREATE TABLE IF NOT EXISTS cert_admin_institucional (
+        employee_id BIGINT UNSIGNED PRIMARY KEY,
+        usuario_id BIGINT UNSIGNED NOT NULL UNIQUE,
+        autorizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+function cert_sso_role(mysqli $db,int $eid,int $uid): string {
+    cert_sso_admin_install($db);
+    $s=$db->prepare("SELECT 1 FROM cert_admin_institucional a JOIN cert_identidades i ON i.employee_id=a.employee_id AND i.usuario_id=a.usuario_id JOIN usuarios u ON u.id=i.usuario_id JOIN roles r ON r.id=u.rol_id WHERE a.employee_id=? AND a.usuario_id=? AND u.activo=1 AND r.nombre='admin'");
+    $s->bind_param('ii',$eid,$uid);$s->execute();$ok=(bool)$s->get_result()->fetch_assoc();$s->close();
+    return $ok?'admin':'usuario';
+}
 /** No promover roles históricos ni confiar en la identidad enviada por el cliente. */
 function cert_sso_access(mysqli $db,array $u,int $uid): bool {
     $eid=(int)$u['employee_id'];
@@ -72,14 +86,15 @@ function cert_sso_access(mysqli $db,array $u,int $uid): bool {
 function cert_sso_revalidate(): bool {
     if(($_SESSION['cert_auth_source']??'')!=='rrhh2029')return true;
     $uid=(int)($_SESSION['usuario_id']??0);$eid=(int)($_SESSION['cert_employee_id']??0);$rid=(int)($_SESSION['cert_rrhh_user_id']??0);
-    $localId=session_id();session_write_close();
+    $localId=session_id();$freshRole='usuario';session_write_close();
     try{
         $u=cert_institutional_user();
         if(!$u||(int)$u['id']!==$rid||(int)$u['employee_id']!==$eid)return false;
         // db.php is included in this scope if not yet loaded.
         global $conn;
         if(!($conn instanceof mysqli))require __DIR__.'/../db.php';
-        return cert_sso_access($conn,$u,$uid);
+        if(!cert_sso_access($conn,$u,$uid))return false;
+        $freshRole=cert_sso_role($conn,$eid,$uid);return true;
     }catch(Throwable $e){error_log('Cert SSO revalidation: '.get_class($e));return false;}
-    finally{session_id($localId);session_start();}
+    finally{session_id($localId);session_start();$_SESSION['usuario_rol']=$freshRole;}
 }
