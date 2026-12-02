@@ -11,7 +11,7 @@ $eid=(int)($actor['employee_id']??0);
 if(($_SESSION['cert_auth_source']??'')!=='rrhh2029'||(int)($_SESSION['cert_employee_id']??0)!==$eid||!cert_actor_has($actor,'firmante')||!cert_directory_role_eligible($eid)){http_response_code(403);exit('Ingrese con su cuenta institucional de firmante.');}
 $error='';$row=null;$seed='';$ready=false;
 try{
-    cert_sign_install($conn);cert_mfa_key();cert_mfa_install($conn);
+    cert_sign_install($conn);cert_mfa_key();cert_mfa_install($conn);cert_mfa_audit_install($conn);
     $cfg=cert_sign_config($conn,$eid);
     if(!$cfg||!$cfg['habilitado']||!cert_sign_verify_file($cfg))throw new DomainException('La administración debe registrar y habilitar su firma primero.');
     $ready=true;
@@ -24,6 +24,12 @@ try{
             if($action==='iniciar'&&!$row){
                 [$cipher,$nonce,$tag]=cert_mfa_encrypt(random_bytes(20),$eid);
                 $s=$conn->prepare('INSERT INTO cert_firmantes_mfa(employee_id,secreto,nonce,etiqueta) VALUES (?,?,?,?)');$s->bind_param('isss',$eid,$cipher,$nonce,$tag);$s->execute();$s->close();
+                cert_mfa_audit($conn,$eid,(int)$actor['usuario_id'],'iniciar');
+            }elseif($action==='regenerar'&&$row&&!$row['confirmado']){
+                if((int)$row['bloqueado_hasta']>time())throw new DomainException('Espere a que termine el bloqueo.');
+                [$cipher,$nonce,$tag]=cert_mfa_encrypt(random_bytes(20),$eid);
+                $s=$conn->prepare('UPDATE cert_firmantes_mfa SET secreto=?,nonce=?,etiqueta=?,ultimo_paso=-1 WHERE employee_id=? AND confirmado=0');$s->bind_param('sssi',$cipher,$nonce,$tag,$eid);$s->execute();$s->close();
+                cert_mfa_audit($conn,$eid,(int)$actor['usuario_id'],'regenerar');
             }elseif($action==='confirmar'&&$row&&!$row['confirmado']){
                 $now=time();
                 if((int)$row['bloqueado_hasta']>$now)throw new DomainException('Demasiados intentos. Intente nuevamente después de cinco minutos.');
@@ -32,7 +38,7 @@ try{
                     $attempts=(int)$row['intentos']+1;$until=$attempts>=5?$now+300:0;if($until)$attempts=0;
                     $s=$conn->prepare('UPDATE cert_firmantes_mfa SET intentos=?,bloqueado_hasta=? WHERE employee_id=?');$s->bind_param('iii',$attempts,$until,$eid);$s->execute();$s->close();$error='Código incorrecto o vencido.';
                 }else{
-                    $s=$conn->prepare('UPDATE cert_firmantes_mfa SET confirmado=1,ultimo_paso=?,intentos=0,bloqueado_hasta=0 WHERE employee_id=?');$s->bind_param('ii',$step,$eid);$s->execute();$s->close();
+                    $s=$conn->prepare('UPDATE cert_firmantes_mfa SET confirmado=1,ultimo_paso=?,intentos=0,bloqueado_hasta=0 WHERE employee_id=?');$s->bind_param('ii',$step,$eid);$s->execute();$s->close();cert_mfa_audit($conn,$eid,(int)$actor['usuario_id'],'confirmar');
                 }
             }else throw new DomainException('Operación no disponible.');
             $conn->commit();
@@ -45,10 +51,29 @@ if($ready){
     if($row&&!$row['confirmado'])$seed=cert_mfa_base32(cert_mfa_decrypt($row,$eid));
     }catch(Throwable $e){$ready=false;$error='No se pudo consultar MFA.';}
 }
+$qr='';
+if($ready&&$seed!==''){
+    $autoload=__DIR__.'/vendor/autoload.php';
+    if(is_file($autoload)){
+        try{
+            require_once $autoload;
+            $uri='otpauth://totp/'.rawurlencode('Certificaciones:'.$eid).'?secret='.$seed.'&issuer=Certificaciones&algorithm=SHA1&digits=6&period=30';
+            $qr=(new \\chillerlan\\QRCode\\QRCode())->render($uri);
+            if(!str_starts_with($qr,'data:image/'))$qr='';
+        }catch(Throwable $e){$qr='';error_log('Certificaciones: QR local no disponible');}
+    }
+}
 ?>
-<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Seguridad de firma</title><style>body{font:15px system-ui,sans-serif;background:#f2f6fa;color:#18324d;margin:0}main{max-width:540px;margin:40px auto;padding:24px;background:white;border:1px solid #dce5ef;border-radius:14px}button{background:#125baf;color:white;border:0;border-radius:7px;padding:10px 16px;cursor:pointer}input{padding:10px;border:1px solid #9cacc0;border-radius:6px}code{display:block;overflow-wrap:anywhere;background:#eef3f9;padding:12px;font-size:17px}a{color:#125baf}.error{color:#992c35}@media(max-width:600px){main{margin:15px}}</style></head><body><main><a href="panel.php?tab=firmante">Volver a mis firmas</a><h1>Seguridad de firma</h1><p>Configuración personal de autenticación adicional. No autoriza la emisión de documentos.</p>
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Seguridad de firma</title><style>
+*{box-sizing:border-box}body{font:15px system-ui,sans-serif;background:#f3f6fa;color:#18324d;margin:0}main{max-width:560px;margin:36px auto;padding:28px;background:white;border:1px solid #dce5ef;border-radius:18px;box-shadow:0 8px 28px #1234560b}h1{font-size:25px;margin:12px 0 8px}p{line-height:1.5}button{background:#125baf;color:white;border:0;border-radius:8px;padding:11px 16px;cursor:pointer;font-weight:600}input{padding:12px;border:1px solid #9cacc0;border-radius:8px;max-width:100%}.otp{width:210px;letter-spacing:.5em;font:24px monospace;text-align:center}code{display:block;overflow-wrap:anywhere;background:#eef3f9;padding:12px;margin-top:10px;font-size:15px}a{color:#125baf}summary{cursor:pointer;color:#125baf;font-weight:600}.error{color:#992c35;background:#fff0f1;padding:12px;border-radius:8px}.qr{text-align:center;background:#f6f9fc;border-radius:12px;padding:16px}.qr img{width:230px;max-width:100%;height:auto}.muted{color:#536779;font-size:13px}.success{background:#e9f5ed;color:#216b43;padding:16px;border-radius:10px}.secondary{background:white;color:#125baf;border:1px solid #a7bed8}.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}hr{border:0;border-top:1px solid #dce5ef;margin:22px 0}@media(max-width:600px){main{margin:15px;padding:20px}}
+</style></head><body><main><a href="panel.php?tab=firmante">← Volver a mis firmas</a><h1>Seguridad de firma</h1><p class="muted">Autenticación personal · Certificaciones institucionales</p>
 <?php if($error):?><p class="error"><?=mf_e($error)?></p><?php endif;?>
-<?php if($ready&&$row&&!empty($row['confirmado'])):?><p><strong>MFA configurado.</strong> La autorización de documentos se habilitará en una etapa posterior.</p>
-<?php elseif($ready&&$seed!==''):?><p>En su aplicación de autenticación agregue una cuenta manual, basada en tiempo, de seis dígitos y 30 segundos. Introduzca esta clave privada y no la comparta:</p><code><?=mf_e($seed)?></code><form method="post"><?=csrf_input()?><p><label for="codigo">Código de seis dígitos</label></p><input id="codigo" name="codigo" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code"><button name="accion" value="confirmar">Confirmar</button></form>
+<?php if($ready&&$row&&!empty($row['confirmado'])):?><div class="success"><strong>Autenticador configurado</strong><p>Su segundo factor está registrado. Si pierde el dispositivo, solicite un restablecimiento a la administración con verificación de identidad.</p></div>
+<?php elseif($ready&&$seed!==''):?>
+<p><strong>1. Agregue su cuenta</strong></p>
+<?php if($qr!==''):?><div class="qr"><img src="<?=mf_e($qr)?>" alt="Código QR privado del autenticador"><div class="muted">Escanee con su aplicación de autenticación.</div></div><?php else:?><p class="muted">QR local no instalado. Puede configurar la cuenta manualmente.</p><?php endif;?>
+<details><summary>Mostrar clave manual</summary><p class="muted">Cuenta basada en tiempo, 6 dígitos, 30 segundos. No comparta la clave ni el QR.</p><code><?=mf_e($seed)?></code></details>
+<hr><form method="post"><?=csrf_input()?><p><strong>2. Confirme el código</strong></p><label for="codigo" class="muted">Código de seis dígitos</label><div class="actions"><input class="otp" id="codigo" name="codigo" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code" placeholder="000000"><button name="accion" value="confirmar">Confirmar</button></div></form>
+<hr><form method="post"><?=csrf_input()?><p class="muted">Si la clave fue expuesta o necesita empezar nuevamente, genere otra. La anterior dejará de funcionar.</p><button class="secondary" name="accion" value="regenerar">Regenerar clave</button></form>
 <?php elseif($ready):?><form method="post"><?=csrf_input()?><button name="accion" value="iniciar">Configurar mi autenticador</button></form><?php endif;?>
-</main></body></html>
+<p class="muted">La emisión de documentos continúa deshabilitada hasta completar la autorización individual.</p></main></body></html>
