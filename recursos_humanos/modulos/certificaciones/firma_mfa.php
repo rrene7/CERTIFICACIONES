@@ -21,6 +21,17 @@ function cert_mfa_install(mysqli $db): void {
         actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 }
+function cert_mfa_audit_install(mysqli $db): void {
+    $db->query("CREATE TABLE IF NOT EXISTS cert_mfa_auditoria (
+        id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,employee_id BIGINT UNSIGNED NOT NULL,
+        usuario_id BIGINT UNSIGNED NOT NULL,accion VARCHAR(30) NOT NULL,
+        motivo VARCHAR(500) NOT NULL DEFAULT '',fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+function cert_mfa_audit(mysqli $db,int $eid,int $uid,string $action,string $reason=''): void {
+    $s=$db->prepare('INSERT INTO cert_mfa_auditoria(employee_id,usuario_id,accion,motivo) VALUES (?,?,?,?)');
+    $s->bind_param('iiss',$eid,$uid,$action,$reason);$s->execute();$s->close();
+}
 function cert_mfa_encrypt(string $secret,int $eid): array {
     $nonce=random_bytes(12);$tag='';
     $cipher=openssl_encrypt($secret,'aes-256-gcm',cert_mfa_key(),OPENSSL_RAW_DATA,$nonce,$tag,'cert-mfa-v1:'.$eid,16);
