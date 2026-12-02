@@ -7,6 +7,7 @@ require_once __DIR__.'/../../../includes/fpdf/fpdf.php';
 header('Cache-Control: private, no-store');
 function el_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 require_once __DIR__.'/plantilla_maestra.php';
+require_once __DIR__.'/formatos_certificacion.php';
 function el_pdf(array $r,string $body): string {
     return cert_master_pdf($r,$body);
 }
@@ -33,13 +34,14 @@ try {
  // No deducir identidad del solicitante a partir de una posición histórica sin vinculación estable.
  $s=$conn->prepare('SELECT employee_id FROM cert_identidades WHERE usuario_id=?');$owner=(int)$r['usuario_id'];$s->bind_param('i',$owner);$s->execute();$link=$s->get_result()->fetch_assoc();$s->close();
  if($link){
-   $pdo=cert_directory_db();$q=$pdo->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango,e.current_moi_unit_id FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id WHERE e.id=? AND e.is_position_placeholder=0");
+   $pdo=cert_directory_db();$q=$pdo->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango,e.document_number cedula,e.social_security seguro_soc,e.current_moi_unit_id FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id WHERE e.id=? AND e.is_position_placeholder=0");
    $q->execute([$link['employee_id']]);$persona=$q->fetch();
    if($persona)$persona['dependencia']=cert_rrhh_dependencia($pdo,(int)$persona['current_moi_unit_id']);
  }
  if($persona){
     $r['persona']=$persona;
  }
+ $initial=cert_formato_inicial($r['tipo_certificacion'],$persona);
  $snapshot=$persona?hash('sha256',json_encode($persona,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)):'';
  $conn->query("CREATE TABLE IF NOT EXISTS cert_validacion_datos (
  solicitud_id BIGINT UNSIGNED PRIMARY KEY, version INT UNSIGNED NOT NULL,
@@ -76,6 +78,7 @@ try {
         $s=$conn->prepare('SELECT version FROM cert_borradores WHERE solicitud_id=? FOR UPDATE');$s->bind_param('i',$id);$s->execute();$current=$s->get_result()->fetch_assoc();$s->close();
         if((int)($current['version']??0)!==$version)throw new DomainException('Existe una versión más reciente. Actualice la página.');
         if($action==='enviar'){
+          if(cert_formato_pendiente($body))throw new DomainException('Complete todos los campos pendientes de la plantilla antes de enviar.');
           $access=cert_access_get($conn,$target);
           if(!$access['habilitado']||!in_array('revisor',$access['roles'],true)||!cert_directory_role_eligible($target))throw new DomainException('Seleccione un revisor habilitado.');
           $s=$conn->prepare('SELECT version,hash_datos,analista_id FROM cert_validacion_datos WHERE solicitud_id=? FOR UPDATE');
@@ -118,8 +121,8 @@ include __DIR__.'/../../../header.php';
 <?php if($error):?><div class="alert alert-warning py-2"><?=el_e($error)?></div><?php elseif(isset($_GET['ok'])):?><div class="alert alert-success py-2">Borrador guardado.</div><?php endif;?>
 <div class="row g-3"><div class="col-lg-4"><div class="row g-3"><div class="col-12"><div class="card mb-3"><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div></div></div>
 <div class="col-12"><div class="card"><div class="card-header bg-primary text-white py-2">Borrador de certificación</div><div class="card-body">
-<p class="small text-muted">Hoja institucional común. El contenido específico requiere validación documental. El PDF no tiene validez oficial.</p>
-<form method="post" id="cert-editor"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><input type="hidden" name="hash_datos" value="<?=el_e($snapshot)?>"><?php if($canEdit):?><div class="form-check mb-3"><input type="checkbox" class="form-check-input" name="validado" id="cert-validado" value="1" <?=$validated?'checked':''?> <?=$persona?'':'disabled'?>><label class="form-check-label small" for="cert-validado">He verificado los datos de RRHH2029 y el respaldo del documento.</label></div><?php endif;?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e(isset($body)&&$error?$body:($draft['contenido']??''))?></textarea>
+<p class="small text-muted">Hoja institucional común. <?php if($initial!==null):?>Formato preliminar cargado automáticamente. Los campos entre dobles llaves requieren información verificada antes de enviar.<?php else:?>Formato específico pendiente de recepción.<?php endif;?> El PDF no tiene validez oficial.</p>
+<form method="post" id="cert-editor"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><input type="hidden" name="hash_datos" value="<?=el_e($snapshot)?>"><?php if($canEdit):?><div class="form-check mb-3"><input type="checkbox" class="form-check-input" name="validado" id="cert-validado" value="1" <?=$validated?'checked':''?> <?=$persona?'':'disabled'?>><label class="form-check-label small" for="cert-validado">He verificado los datos de RRHH2029 y el respaldo del documento.</label></div><?php endif;?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e(isset($body)&&$error?$body:($draft['contenido']??$initial??''))?></textarea>
 <?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>"><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
 <div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$draft):?><button id="cert-send" name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
 </form></div></div></div></div></div>
