@@ -221,7 +221,7 @@ include __DIR__.'/../../../header.php';
 <?php if($signerIdentity):?><div class="small border rounded p-2 mb-2"><strong><?=el_e($signerIdentity['nombre'])?></strong><div><?=el_e($signerIdentity['rango'])?> · <?=el_e($signerIdentity['posicion'])?></div></div><?php endif;?>
 <?php if($savedReference!==''):?><p class="small mb-2"><strong>Correspondencia:</strong> <?=el_e($savedReference)?></p><?php endif;?>
 <details class="small mb-2"><summary>Huella SHA-256 del borrador</summary><code style="overflow-wrap:anywhere"><?=el_e(hash('sha256',$draft['pdf']))?></code></details>
-<div class="alert alert-warning small py-2">Firma definitiva pendiente de configurar: cargo autorizado, custodia de firma y verificación adicional de identidad. No se emitirá un documento firmado hasta completar estos controles.</div>
+<div class="border rounded p-3 mb-3"><strong class="small">Autenticación adicional de firma</strong><p class="small text-muted mb-2">Configure su autenticador personal. La emisión definitiva permanece deshabilitada hasta completar la autorización por documento.</p><a class="btn btn-sm btn-outline-primary" href="configurar_mfa.php">Configurar mi autenticador</a></div>
 <hr><form method="post"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)$draft['version']?>">
 <label class="form-label small">Observaciones para el revisor</label><textarea name="nota" class="form-control form-control-sm mb-2" rows="3" maxlength="1000" required placeholder="Indique las correcciones necesarias"></textarea>
 <button name="accion" value="devolver_firma" class="btn btn-sm btn-outline-secondary w-100">Devolver al revisor</button></form>
