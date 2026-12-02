@@ -25,7 +25,12 @@ function cert_access_get(mysqli $db,int $employee): array {
     $s=$db->prepare('SELECT habilitado,roles_json FROM cert_accesos WHERE employee_id=?');
     $s->bind_param('i',$employee);$s->execute();
     $r=$s->get_result()->fetch_assoc();$s->close();
-    return $r ? ['habilitado'=>(bool)$r['habilitado'],'roles'=>array_values(array_intersect(array_keys(cert_roles()),(array)json_decode($r['roles_json'],true)))] : ['habilitado'=>false,'roles'=>[]];
+    if (!$r || !(bool)$r['habilitado']) return ['habilitado'=>false,'roles'=>[]];
+    $roles=array_values(array_intersect(array_keys(cert_roles()),(array)json_decode($r['roles_json'],true)));
+    // Solicitar para sí mismo es un permiso base de todo funcionario habilitado.
+    // Los demás roles siguen siendo explícitos.
+    if (!in_array('solicitante',$roles,true)) $roles[]='solicitante';
+    return ['habilitado'=>true,'roles'=>$roles];
 }
 function cert_directory_db(): PDO {
     $c=cert_rrhh_config();
