@@ -74,13 +74,20 @@ try {
     elseif(in_array($sex,['f','femenino','mujer'],true))$initial=str_replace('funcionario(a) activo(a)','funcionaria activa',$initial);
     if($cutoff!=='')$initial=str_replace(' en la institución.',' en la institución, según cálculo registrado al '.substr($cutoff,8,2).'/'.substr($cutoff,5,2).'/'.substr($cutoff,0,4).'.',$initial);
  }
- $build=function(array $post)use($structured,$initial): string {
-    if(!$structured)return trim((string)($post['contenido']??''));
+ $build=function(array $post)use($structured,$initial,$today): string {
+    $ref=strtoupper(trim((string)($post['referencia']??'')));
+    if($ref!==''&&(!preg_match('~^[A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4}$~D',$ref)||substr($ref,-4)!==substr($today,0,4)))throw new DomainException('Referencia inválida. Use DIRECCION/DEP-006/AÑO actual.');
+    $prefix=$ref!==''?'[[REF:'.$ref."]]\n\n":'';
+    if(!$structured){
+        $content=trim((string)($post['contenido']??''));
+        if(str_starts_with($content,'[[REF:'))throw new DomainException('Use el campo de referencia de correspondencia.');
+        return $prefix.$content;
+    }
     $reason=trim((string)($post['motivo']??''));
-    $initials=trim((string)($post['iniciales']??''));
+    $initials=mb_strtoupper(trim((string)($post['iniciales']??'')),'UTF-8');
     if(mb_strlen($reason)>300||preg_match('/[\r\n{}]/u',$reason)||mb_strlen($initials)>40||!preg_match('~^[\p{L}/ .-]*$~u',$initials))throw new DomainException('Revise el motivo y las iniciales.');
     $body=str_replace('{{tipo_tramite}}',$reason!==''?$reason:'{{tipo_tramite}}',(string)$initial);
-    return $body."\n\nAtentamente,\n\nFirmante institucional pendiente de asignación.\n\nIniciales de control: ".($initials!==''?$initials:'{{iniciales}}');
+    return $prefix.$body."\n\nAtentamente,\n\nFirmante institucional pendiente de asignación.\n\nIniciales de control: ".($initials!==''?$initials:'{{iniciales}}');
  };
  $snapshot=$persona?hash('sha256',json_encode($persona,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)):'';
  $conn->query("CREATE TABLE IF NOT EXISTS cert_validacion_datos (
@@ -153,6 +160,11 @@ try {
    $s->bind_param('i',$id);$s->execute();$v=$s->get_result()->fetch_assoc();$s->close();
    $validated=$v&&(int)$v['version']===(int)$draft['version']&&$v['hash_datos']===$snapshot&&(int)$v['analista_id']===$eid;
  }
+ $savedReference='';$savedContent=$draft['contenido']??null;
+ if(is_string($savedContent)&&preg_match('~^\[\[REF:([A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4})\]\]\n\n~',$savedContent,$rm)){
+    $savedReference=$rm[1];$savedContent=substr($savedContent,strlen($rm[0]));
+ }
+ $reference=$error?(string)($_POST['referencia']??''):$savedReference;
  $motivo='';$iniciales='';
  if($structured&&$draft){
     if(preg_match('/^Para uso exclusivo: (.*)\.$/m',$draft['contenido'],$m)&&!cert_formato_pendiente($m[1]))$motivo=$m[1];
@@ -170,13 +182,13 @@ include __DIR__.'/../../../header.php';
 <div class="row g-3"><div class="col-lg-4"><div class="row g-3"><div class="col-12"><div class="card mb-3"><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><hr><strong>Información laboral</strong><p class="mb-1">Ingreso: <?=el_e($persona['fecha_inicio']??'Pendiente')?></p><p class="mb-1">Tiempo registrado: <?=el_e($persona['tiempo_laborado']??'Pendiente')?></p><p class="mb-1">Servicio: <?=el_e($persona['tipo_servicios']??'Pendiente')?></p><p class="mb-1">Fecha del cálculo: <?=el_e($persona['medicion_servicio']['calculated_at']??'Sin medición disponible')?></p><small>Verifique la vigencia y equivalencia del tiempo registrado antes de certificar.</small><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div></div></div>
 <div class="col-12"><div class="card"><div class="card-header bg-primary text-white py-2">Borrador de certificación</div><div class="card-body">
 <p class="small text-muted">Hoja institucional común. <?php if($initial!==null):?>Formato preliminar cargado automáticamente. Los campos entre dobles llaves requieren información verificada antes de enviar.<?php else:?>Formato específico pendiente de recepción.<?php endif;?> El PDF no tiene validez oficial.</p>
-<form method="post" id="cert-editor"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><input type="hidden" name="hash_datos" value="<?=el_e($snapshot)?>"><?php if($canEdit):?><div class="form-check mb-3"><input type="checkbox" class="form-check-input" name="validado" id="cert-validado" value="1" <?=$validated?'checked':''?> <?=$persona?'':'disabled'?>><label class="form-check-label small" for="cert-validado">He verificado los datos de RRHH2029 y el respaldo del documento.</label></div><?php endif;?><?php if($structured&&$canEdit):?>
+<form method="post" id="cert-editor"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><input type="hidden" name="hash_datos" value="<?=el_e($snapshot)?>"><?php if($canEdit):?><div class="form-check mb-3"><input type="checkbox" class="form-check-input" name="validado" id="cert-validado" value="1" <?=$validated?'checked':''?> <?=$persona?'':'disabled'?>><label class="form-check-label small" for="cert-validado">He verificado los datos de RRHH2029 y el respaldo del documento.</label></div><?php endif;?><?php if($canEdit):?><label class="form-label small">Referencia de correspondencia (propuesta)</label><input name="referencia" class="form-control form-control-sm mb-2" maxlength="57" value="<?=el_e($reference)?>" placeholder="DIREH/DEP-006/<?=el_e(substr($today,0,4))?>" style="text-transform:uppercase"><small class="text-muted d-block mb-2">Dirección / Departamento - número / año. Su asignación oficial requiere control de correspondencia.</small><?php endif;?><?php if($structured&&$canEdit):?>
 <?php if($stale):?><div class="alert alert-warning small py-2">El cálculo laboral no corresponde al día de hoy. Puede guardar el borrador, pero debe actualizar la medición en RRHH2029 antes de enviarlo.</div><?php endif;?>
 <label class="form-label small">Motivo del trámite</label><input name="motivo" class="form-control form-control-sm mb-2" maxlength="300" value="<?=el_e($motivo)?>" placeholder="Transcribir de la solicitud original">
 <label class="form-label small">Iniciales de control</label><input name="iniciales" class="form-control form-control-sm mb-2" maxlength="40" value="<?=el_e($iniciales)?>" placeholder="Iniciales autorizadas">
 <small class="text-muted">Los datos de RRHH son de solo lectura. El firmante se asignará en la etapa correspondiente.</small>
 <input type="hidden" name="contenido" value="">
-<?php else:?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e(isset($body)&&$error?$body:($draft['contenido']??$initial??''))?></textarea><?php endif;?>
+<?php else:?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($error&&$canEdit?(string)($_POST['contenido']??''):($savedContent??$initial??''))?></textarea><?php endif;?>
 <?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>"><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
 <div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$draft):?><button id="cert-send" name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
 </form></div></div></div></div></div>
@@ -199,11 +211,12 @@ include __DIR__.'/../../../header.php';
  const structured=<?= $structured?'true':'false' ?>;
  const stale=<?= $stale?'true':'false' ?>;
  const savedFields=<?=json_encode([$motivo,$iniciales],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
- const saved=<?=json_encode($draft['contenido']??null,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
+ const savedReference=<?=json_encode($savedReference,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
+ const saved=<?=json_encode($savedContent,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
  const endpoint=new URL(location.pathname,location.origin);
  endpoint.searchParams.set('id',<?= (int)$id ?>);endpoint.searchParams.set('preview','1');
  let timer, controller, seq=0, url=null, ready=false;
- const same=()=>structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim()===savedFields[1]):input.value.trim()===saved;
+ const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim().toUpperCase()===savedFields[1]):input.value.trim()===saved);
  const sync=()=>{if(send)send.disabled=!ready||!validated||!checked.checked||saved===null||(structured&&stale)||!same();};
  function invalidate(){
    clearTimeout(timer);if(controller)controller.abort();seq++;ready=false;sync();
@@ -212,7 +225,7 @@ include __DIR__.'/../../../header.php';
  }
  async function render(){
    invalidate();const ticket=seq;controller=new AbortController();status.textContent='Actualizando PDF…';
-   const data=new URLSearchParams({contenido:input.value,csrf_token:form.elements.csrf_token.value});if(structured){data.set('motivo',form.elements.motivo.value);data.set('iniciales',form.elements.iniciales.value);}
+   const data=new URLSearchParams({contenido:input.value,csrf_token:form.elements.csrf_token.value,referencia:form.elements.referencia.value});if(structured){data.set('motivo',form.elements.motivo.value);data.set('iniciales',form.elements.iniciales.value);}
    try{
      const response=await fetch(endpoint,{method:'POST',body:data,credentials:'same-origin',cache:'no-store',signal:controller.signal});
      if(!response.ok||!(response.headers.get('content-type')||'').startsWith('application/pdf'))throw new Error('PDF no disponible');
@@ -223,7 +236,7 @@ include __DIR__.'/../../../header.php';
    }catch(e){if(ticket!==seq||e.name==='AbortError')return;status.textContent='No se pudo actualizar. Verifique su sesión y pulse Actualizar vista.';ready=false;sync();}
  }
  checked.addEventListener('change',sync);
- for(const field of structured?[form.elements.motivo,form.elements.iniciales]:[input])field.addEventListener('input',()=>{invalidate();timer=setTimeout(render,650);});
+ for(const field of [form.elements.referencia,...(structured?[form.elements.motivo,form.elements.iniciales]:[input])])field.addEventListener('input',()=>{invalidate();timer=setTimeout(render,650);});
  document.getElementById('cert-refresh').addEventListener('click',render);
  form.addEventListener('submit',e=>{if(e.submitter===send&&(!ready||!validated||!checked.checked||(structured&&stale)||!same()))e.preventDefault();});
  window.addEventListener('pagehide',()=>{if(url)URL.revokeObjectURL(url);});
