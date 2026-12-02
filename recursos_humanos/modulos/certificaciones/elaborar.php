@@ -23,13 +23,14 @@ try {
  actualizado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
  $load=function(bool $lock=false)use($conn,$id){
-    $s=$conn->prepare("SELECT s.id,s.posicion,s.tipo_certificacion,s.estado,s.usuario_id,u.nombre,f.etapa,f.analista_id,f.revisor_id FROM solicitudes_certificaciones s JOIN usuarios u ON u.id=s.usuario_id JOIN cert_flujo f ON f.solicitud_id=s.id WHERE s.id=?".($lock?' FOR UPDATE':''));
+    $s=$conn->prepare("SELECT s.id,s.posicion,s.tipo_certificacion,s.estado,s.usuario_id,u.nombre,f.etapa,f.analista_id,f.revisor_id,f.firmante_id FROM solicitudes_certificaciones s JOIN usuarios u ON u.id=s.usuario_id JOIN cert_flujo f ON f.solicitud_id=s.id WHERE s.id=?".($lock?' FOR UPDATE':''));
     $s->bind_param('i',$id);$s->execute();$r=$s->get_result()->fetch_assoc();$s->close();return $r;
  };
  $r=$load();
  $canEdit=$r&&$r['estado']==='pendiente'&&$r['etapa']==='asignada'&&cert_actor_has($actor,'analista')&&(int)$r['analista_id']===$eid;
  $canReview=$r&&$r['estado']==='pendiente'&&$r['etapa']==='revision'&&cert_actor_has($actor,'revisor')&&(int)$r['revisor_id']===$eid;
- if(!$canEdit&&!$canReview){http_response_code(403);exit('Solicitud no autorizada');}
+ $canSign=$r&&$r['estado']==='pendiente'&&$r['etapa']==='firma'&&cert_actor_has($actor,'firmante')&&(int)$r['firmante_id']===$eid;
+ if(!$canEdit&&!$canReview&&!$canSign){http_response_code(403);exit('Solicitud no autorizada');}
  $persona=null;
  // No deducir identidad del solicitante a partir de una posición histórica sin vinculación estable.
  $s=$conn->prepare('SELECT employee_id FROM cert_identidades WHERE usuario_id=?');$owner=(int)$r['usuario_id'];$s->bind_param('i',$owner);$s->execute();$link=$s->get_result()->fetch_assoc();$s->close();
@@ -110,6 +111,14 @@ try {
     header('Content-Type: application/pdf');header('X-Content-Type-Options: nosniff');header('Content-Disposition: inline; filename="borrador-'.$id.'.pdf"');echo $draft['pdf'];exit;
  }
  $error='';
+ if($_SERVER['REQUEST_METHOD']==='POST'&&$canSign){
+    if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
+    try{
+       if(($_POST['accion']??'')!=='devolver_firma')throw new DomainException('Acción de firma no disponible.');
+       cert_work_sign_return($conn,$id,(int)($_POST['version']??0),(string)($_POST['nota']??''));
+       header('Location: panel.php?tab=firmante&ok=1');exit;
+    }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){error_log('Certificaciones: devolución firma '.get_class($e));$error='No se pudo registrar la devolución.';}
+ }
  if($_SERVER['REQUEST_METHOD']==='POST'&&$canReview){
     if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
     try{
@@ -183,6 +192,13 @@ try {
  if($structured&&$error){$motivo=(string)($_POST['motivo']??'');$iniciales=(string)($_POST['iniciales']??'');}
  $revisores=$canEdit?cert_directory_role($conn,'revisor'):[];
  $firmantes=$canReview?array_values(array_filter(cert_directory_role($conn,'firmante'),static fn($f)=>(int)$f['employee_id']!==$eid&&(int)$f['employee_id']!==(int)$r['analista_id'])):[];
+ $signerIdentity=null;
+ if($canSign){
+    try{
+       $sp=cert_directory_db();$sq=$sp->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id WHERE e.id=? AND e.is_position_placeholder=0");
+       $sq->execute([$eid]);$signerIdentity=$sq->fetch(PDO::FETCH_ASSOC);
+    }catch(Throwable $ex){error_log('Certificaciones: identidad firmante no disponible');}
+ }
  $history=[];
  $s=$conn->prepare("SELECT actor_id,accion,observacion,fecha FROM cert_flujo_auditoria WHERE solicitud_id=? ORDER BY id DESC LIMIT 30");
  $s->bind_param('i',$id);$s->execute();$history=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
@@ -195,11 +211,22 @@ try {
 include __DIR__.'/../../../header.php';
 ?>
 <div class="container py-3" style="max-width:1500px">
-<div class="d-flex justify-content-between align-items-center mb-3"><div><h4 style="color:#003366"><?= $canEdit?'Elaborar certificación':'Revisar borrador' ?></h4><small class="text-muted">Solicitud #<?=$id?> · <?=el_e($r['tipo_certificacion'])?></small></div><a href="panel.php?tab=<?=$canEdit?'analista':'revisor'?>" class="btn btn-sm btn-outline-secondary">Volver</a></div>
+<div class="d-flex justify-content-between align-items-center mb-3"><div><h4 style="color:#003366"><?= $canEdit?'Elaborar certificación':($canSign?'Revisar para firma':'Revisar borrador') ?></h4><small class="text-muted">Solicitud #<?=$id?> · <?=el_e($r['tipo_certificacion'])?></small></div><a href="panel.php?tab=<?=$canEdit?'analista':($canSign?'firmante':'revisor')?>" class="btn btn-sm btn-outline-secondary">Volver</a></div>
 <?php if($error):?><div class="alert alert-warning py-2"><?=el_e($error)?></div><?php elseif(isset($_GET['ok'])):?><div class="alert alert-success py-2">Borrador guardado.</div><?php endif;?>
 <div class="row g-3"><div class="col-lg-4"><div class="row g-3"><div class="col-12"><div class="card mb-3"><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><hr><strong>Información laboral</strong><p class="mb-1">Ingreso: <?=el_e($persona['fecha_inicio']??'Pendiente')?></p><p class="mb-1">Tiempo registrado: <?=el_e($persona['tiempo_laborado']??'Pendiente')?></p><p class="mb-1">Servicio: <?=el_e($persona['tipo_servicios']??'Pendiente')?></p><p class="mb-1">Fecha del cálculo: <?=el_e($persona['medicion_servicio']['calculated_at']??'Sin medición disponible')?></p><small>Verifique la vigencia y equivalencia del tiempo registrado antes de certificar.</small><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div></div></div>
-<div class="col-12"><div class="card"><div class="card-header bg-primary text-white py-2"><?=$canReview?'Control de revisión':'Borrador de certificación'?></div><div class="card-body">
-<?php if($canReview):?>
+<div class="col-12"><div class="card"><div class="card-header bg-primary text-white py-2"><?=$canSign?'Control de firma':($canReview?'Control de revisión':'Borrador de certificación')?></div><div class="card-body">
+<?php if($canSign):?>
+<?php if($draft):?>
+<p class="small text-muted">Documento aprobado · Versión <?=(int)$draft['version']?>. Revise el PDF sin modificar su contenido.</p>
+<?php if($signerIdentity):?><div class="small border rounded p-2 mb-2"><strong><?=el_e($signerIdentity['nombre'])?></strong><div><?=el_e($signerIdentity['rango'])?> · <?=el_e($signerIdentity['posicion'])?></div></div><?php endif;?>
+<?php if($savedReference!==''):?><p class="small mb-2"><strong>Correspondencia:</strong> <?=el_e($savedReference)?></p><?php endif;?>
+<details class="small mb-2"><summary>Huella SHA-256 del borrador</summary><code style="overflow-wrap:anywhere"><?=el_e(hash('sha256',$draft['pdf']))?></code></details>
+<div class="alert alert-warning small py-2">Firma definitiva pendiente de configurar: cargo autorizado, custodia de firma y verificación adicional de identidad. No se emitirá un documento firmado hasta completar estos controles.</div>
+<hr><form method="post"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)$draft['version']?>">
+<label class="form-label small">Observaciones para el revisor</label><textarea name="nota" class="form-control form-control-sm mb-2" rows="3" maxlength="1000" required placeholder="Indique las correcciones necesarias"></textarea>
+<button name="accion" value="devolver_firma" class="btn btn-sm btn-outline-secondary w-100">Devolver al revisor</button></form>
+<?php else:?><p class="small text-muted">No existe un borrador guardado.</p><?php endif;?>
+<?php elseif($canReview):?>
 <?php if($draft):?>
 <p class="small text-muted">Revise el PDF guardado, versión <?=(int)$draft['version']?>. El contenido no puede editarse desde esta etapa.</p>
 <?php if($savedReference!==''):?><p class="small mb-2"><strong>Correspondencia:</strong> <?=el_e($savedReference)?></p><?php endif;?>
@@ -224,7 +251,7 @@ include __DIR__.'/../../../header.php';
 <div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$draft):?><button id="cert-send" name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
 </form><?php endif;?>
 <hr><details <?=$canEdit&&($history[0]['accion']??'')==='corregir'?'open':''?>><summary class="small fw-semibold">Historial de la solicitud</summary>
-<?php $actions=['corregir'=>'Devuelto al analista','remitir_firma'=>'Aprobado y enviado a firma','guardar_borrador'=>'Borrador guardado','elaborar'=>'Enviado a revisión'];foreach($history as $h):?><div class="small border-bottom py-2"><strong><?=el_e($actions[$h['accion']]??$h['accion'])?></strong><div><?=el_e($actorNames[(int)$h['actor_id']]??('Funcionario #'.$h['actor_id']))?> · <?=el_e($h['fecha'])?></div><?php if(trim($h['observacion'])!==''):?><div style="white-space:pre-wrap"><?=el_e($h['observacion'])?></div><?php endif;?></div><?php endforeach;?></details></div></div></div></div></div>
+<?php $actions=['devolver_firma'=>'Devuelto al revisor por firmante','corregir'=>'Devuelto al analista','remitir_firma'=>'Aprobado y enviado a firma','guardar_borrador'=>'Borrador guardado','elaborar'=>'Enviado a revisión'];foreach($history as $h):?><div class="small border-bottom py-2"><strong><?=el_e($actions[$h['accion']]??$h['accion'])?></strong><div><?=el_e($actorNames[(int)$h['actor_id']]??('Funcionario #'.$h['actor_id']))?> · <?=el_e($h['fecha'])?></div><?php if(trim($h['observacion'])!==''):?><div style="white-space:pre-wrap"><?=el_e($h['observacion'])?></div><?php endif;?></div><?php endforeach;?></details></div></div></div></div></div>
 <div class="col-lg-8">
 <div class="card shadow-sm"><div class="card-header bg-primary text-white d-flex align-items-center justify-content-between flex-wrap gap-2"><span><i class="fa-solid fa-file-pdf me-2"></i>Vista previa del documento</span><span class="small" id="cert-preview-status" role="status" aria-live="polite"><?= $canEdit?'Preparando vista previa':'Borrador guardado' ?></span></div>
 <div class="card-body p-2" style="background:#e9edf2">
