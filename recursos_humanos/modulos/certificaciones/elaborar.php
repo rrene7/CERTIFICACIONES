@@ -3,6 +3,7 @@ require_once __DIR__.'/../../../includes/check_auth.php';
 require_once __DIR__.'/../../../includes/security.php';
 require_once __DIR__.'/../../../db.php';
 require_once __DIR__.'/flujo.php';
+require_once __DIR__.'/atencion_presencial.php';
 require_once __DIR__.'/../../../includes/fpdf/fpdf.php';
 header('Cache-Control: private, no-store');
 function el_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
@@ -14,6 +15,7 @@ function el_pdf(array $r,string $body): string {
 $id=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
 if(!$id){http_response_code(400);exit('Solicitud inválida');}
 try {
+ cert_presencial_install($conn);
  $actor=cert_actor($conn);
  if(!$actor){http_response_code(403);exit('Acceso denegado');}
  $eid=(int)$actor['employee_id'];
@@ -27,13 +29,15 @@ try {
     $s->bind_param('i',$id);$s->execute();$r=$s->get_result()->fetch_assoc();$s->close();return $r;
  };
  $r=$load();
+ $presencial=$r?cert_presencial_get($conn,$id):null;
+ if($presencial)$r['nombre']=$presencial['beneficiario_nombre'];
  $canEdit=$r&&$r['estado']==='pendiente'&&$r['etapa']==='asignada'&&cert_actor_has($actor,'analista')&&(int)$r['analista_id']===$eid;
  $canReview=$r&&$r['estado']==='pendiente'&&$r['etapa']==='revision'&&cert_actor_has($actor,'revisor')&&(int)$r['revisor_id']===$eid;
  $canSign=$r&&$r['estado']==='pendiente'&&$r['etapa']==='firma'&&cert_actor_has($actor,'firmante')&&(int)$r['firmante_id']===$eid;
  if(!$canEdit&&!$canReview&&!$canSign){http_response_code(403);exit('Solicitud no autorizada');}
  $persona=null;
  // No deducir identidad del solicitante a partir de una posición histórica sin vinculación estable.
- $s=$conn->prepare('SELECT employee_id FROM cert_identidades WHERE usuario_id=?');$owner=(int)$r['usuario_id'];$s->bind_param('i',$owner);$s->execute();$link=$s->get_result()->fetch_assoc();$s->close();
+ if($presencial){$link=['employee_id'=>(int)$presencial['beneficiario_id']];}else{$s=$conn->prepare('SELECT employee_id FROM cert_identidades WHERE usuario_id=?');$owner=(int)$r['usuario_id'];$s->bind_param('i',$owner);$s->execute();$link=$s->get_result()->fetch_assoc();$s->close();}
  if($link){
    $pdo=cert_directory_db();$q=$pdo->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango,e.document_number cedula,e.social_security seguro_soc,e.sex,e.hire_date,e.rehire_date,e.recognized_service_start_date,e.current_moi_unit_id FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id WHERE e.id=? AND e.is_position_placeholder=0");
    $q->execute([$link['employee_id']]);$persona=$q->fetch();
