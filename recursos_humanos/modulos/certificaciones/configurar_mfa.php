@@ -7,7 +7,7 @@ header('Cache-Control: private, no-store');
 header('Referrer-Policy: no-referrer');
 function mf_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 $actor=cert_actor($conn);$eid=(int)($actor['employee_id']??0);
-if(($_SESSION['cert_auth_source']??'')!=='rrhh2029'||(int)($_SESSION['cert_employee_id']??0)!==$eid||!cert_actor_has($actor,'firmante')||!cert_directory_role_eligible($eid)){http_response_code(403);exit('Ingrese con su cuenta institucional de firmante.');}
+if(!in_array(($_SESSION['cert_auth_source']??''),['rrhh2029','institutional_token'],true)||(int)($_SESSION['cert_employee_id']??0)!==$eid||!cert_actor_has($actor,'firmante')||!cert_directory_role_eligible($eid)){http_response_code(403);exit('Ingrese con su cuenta institucional de firmante.');}
 $error='';$ready=false;$row=null;
 try{
     cert_sign_install($conn);cert_pin_install($conn);cert_mfa_key();

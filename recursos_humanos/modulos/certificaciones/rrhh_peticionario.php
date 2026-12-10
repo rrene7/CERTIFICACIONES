@@ -22,7 +22,7 @@ function cert_rrhh_peticionario(mysqli $conn): ?array {
     $actor=cert_actor($conn);
     $eid=(int)($actor['employee_id']??0);
     if(!$eid || !cert_actor_has($actor,'solicitante'))return null;
-    if(($_SESSION['cert_auth_source']??'')==='rrhh2029' && (int)($_SESSION['cert_employee_id']??0)!==$eid)return null;
+    if(in_array(($_SESSION['cert_auth_source']??''),['rrhh2029','institutional_token'],true) && (int)($_SESSION['cert_employee_id']??0)!==$eid)return null;
     $st = $conn->prepare('SELECT id FROM usuarios WHERE id=? AND activo=1 LIMIT 1');
     $st->bind_param('i',$uid);
     $st->execute();

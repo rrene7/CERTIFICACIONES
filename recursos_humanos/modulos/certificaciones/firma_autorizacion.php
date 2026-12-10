@@ -5,7 +5,7 @@ require_once __DIR__.'/firma_pin.php';
 // Prueba de autorización: no constituye una firma ni concede un permiso reutilizable.
 function cert_sign_test(mysqli $db,int $id,int $version,string $draftHash,string $contextHash,string $snapshot,string $pin,array $identity,array $config,bool $emit=false): bool {
     $actor=cert_actor($db);$eid=(int)($actor['employee_id']??0);
-    if(!cert_actor_has($actor,'firmante')||($_SESSION['cert_auth_source']??'')!=='rrhh2029'||(int)($_SESSION['cert_employee_id']??0)!==$eid||!cert_directory_role_eligible($eid))throw new DomainException('Ingrese con su cuenta institucional de firmante.');
+    if(!cert_actor_has($actor,'firmante')||!in_array(($_SESSION['cert_auth_source']??''),['rrhh2029','institutional_token'],true)||(int)($_SESSION['cert_employee_id']??0)!==$eid||!cert_directory_role_eligible($eid))throw new DomainException('Ingrese con su cuenta institucional de firmante.');
     if($snapshot===''||$version<1||!preg_match('/^[a-f0-9]{64}$/D',$draftHash)||!preg_match('/^[a-f0-9]{64}$/D',$contextHash))throw new DomainException('Documento no disponible.');
     $db->begin_transaction();
     try{

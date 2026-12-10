@@ -1,7 +1,7 @@
 <?php
-session_start();
+require_once __DIR__.'/includes/cert_session.php';
+cert_session_start();
 header('Cache-Control: no-store');
-$institutional = ($_SESSION['cert_auth_source'] ?? '') === 'rrhh2029';
 
 // 🔹 Limpiar todas las variables de sesión
 $_SESSION = [];
@@ -19,8 +19,7 @@ if (ini_get("session.use_cookies")) {
     );
 }
 
-// 🔹 Redirigir de vuelta al login en la raíz
-// Usar el cierre de sesión nativo de RRHH para invalidar también la sesión institucional.
-header('Location: '.($institutional ? '/rrhh2029/public/?route=/logout' : 'login.php'));
+// El cierre solo afecta la sesión de Certificaciones.
+header('Location: login.php');
 exit;
 ?>

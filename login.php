@@ -1,6 +1,7 @@
 <?php
-session_start();
-if (($_SESSION['cert_auth_source']??'')==='rrhh2029') {
+require_once __DIR__ . '/includes/cert_session.php';
+cert_session_start();
+if (($_SESSION['cert_auth_source']??'')==='institutional_token') {
     require_once __DIR__.'/includes/check_auth.php';
     header('Location: recursos_humanos/modulos/certificaciones/panel.php');exit;
 }
@@ -8,6 +9,7 @@ include __DIR__ . "/db.php";
 require_once __DIR__ . "/includes/security.php";
 require_once __DIR__ . "/includes/config.php";
 require_once __DIR__ . "/includes/ldap.php";
+require_once __DIR__ . '/includes/institutional_auth.php';
 
 // Si ya está logueado, redirige según su rol
 if (isset($_SESSION['usuario_rol'])) {
@@ -21,6 +23,21 @@ if (isset($_SESSION['usuario_rol'])) {
 }
 
 $error = isset($_GET['expirada']) ? "Sesión institucional expirada o acceso no habilitado." : "";
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['auth_method'] ?? '') === 'institutional') {
+    if (!csrf_verify($_POST['csrf_token'] ?? '')) {
+        $error = 'Sesión expirada. Por favor recarga el formulario.';
+    } else {
+        $username = trim((string) ($_POST['username'] ?? ''));
+        $password = (string) ($_POST['password'] ?? '');
+        $token = $username !== '' && $password !== '' ? cert_institutional_password_token($username, $password) : null;
+        if ($token !== null && cert_institutional_login($conn, $token)) {
+            session_write_close();
+            header('Location: recursos_humanos/modulos/certificaciones/panel.php'); exit;
+        }
+        $error = 'No fue posible validar sus credenciales institucionales o su acceso no está habilitado.';
+    }
+}
 
 // Asegurar columnas para integración AD (si se usará)
 function ensure_user_ad_columns($conn){
@@ -42,7 +59,7 @@ function get_or_create_role_id($conn, $roleName){
     return (int)$conn->insert_id;
 }
 
-if ($_SERVER["REQUEST_METHOD"] === "POST") {
+if ($_SERVER["REQUEST_METHOD"] === "POST" && ($_POST['auth_method'] ?? '') !== 'institutional') {
     if (!csrf_verify($_POST['csrf_token'] ?? '')) {
         $error = "Sesión expirada. Por favor recarga el formulario.";
     } else {
@@ -156,12 +173,26 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     <div class="card">
         <img src="assets/img/imagesescudo_policia.png" alt="Escudo Policía Nacional de Panamá" class="logo">
         <h3>Sistema de Certificaciones</h3>
-        <a class="btn btn-primary w-100 mb-3" href="acceso_rrhh.php">Ingresar con RRHH2029</a>
-        <p class="text-muted small text-center">Utilice su usuario y contraseña institucional en RRHH2029.</p>
+        <?php if (!empty($error)) echo "<div class='alert alert-danger'>".htmlspecialchars($error, ENT_QUOTES, 'UTF-8')."</div>"; ?>
+        <form method="POST" autocomplete="on">
+            <?php echo csrf_input(); ?>
+            <input type="hidden" name="auth_method" value="institutional">
+            <div class="mb-3">
+                <label>Usuario institucional</label>
+                <input type="text" name="username" class="form-control" required autocomplete="username">
+            </div>
+            <div class="mb-3">
+                <label>Contraseña institucional</label>
+                <input type="password" name="password" class="form-control" required autocomplete="current-password">
+            </div>
+            <button class="btn btn-primary w-100">Ingresar</button>
+        </form>
+        <a class="btn btn-outline-secondary w-100 mt-2" href="acceso_rrhh.php">Usar sesión activa de RRHH2029</a>
+        <p class="text-muted small text-center mt-2">Certificaciones conserva una sesión independiente y solo valida su identidad institucional.</p>
         <details><summary class="small text-secondary mb-3">Acceso local de respaldo</summary>
-        <?php if (!empty($error)) echo "<div class='alert alert-danger'>$error</div>"; ?>
         <form method="POST" autocomplete="off">
             <?php echo csrf_input(); ?>
+            <input type="hidden" name="auth_method" value="local_backup">
             <div class="mb-3">
                 <label>Correo de cuenta local</label>
                 <input type="email" name="email" class="form-control" required>
