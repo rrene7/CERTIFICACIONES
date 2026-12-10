@@ -4,6 +4,7 @@ require_once __DIR__.'/../../../includes/security.php';
 require_once __DIR__.'/../../../db.php';
 require_once __DIR__.'/flujo.php';
 require_once __DIR__.'/atencion_presencial.php';
+require_once __DIR__.'/solicitud_datos.php';
 require_once __DIR__.'/../../../includes/fpdf/fpdf.php';
 header('Cache-Control: private, no-store');
 function el_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
@@ -16,6 +17,7 @@ $id=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1
 if(!$id){http_response_code(400);exit('Solicitud inválida');}
 try {
  cert_presencial_install($conn);
+ cert_solicitud_datos_install($conn);
  $actor=cert_actor($conn);
  if(!$actor){http_response_code(403);exit('Acceso denegado');}
  $eid=(int)$actor['employee_id'];
@@ -35,6 +37,7 @@ try {
  $canReview=$r&&$r['estado']==='pendiente'&&$r['etapa']==='revision'&&cert_actor_has($actor,'revisor')&&(int)$r['revisor_id']===$eid;
  $canSign=$r&&$r['estado']==='pendiente'&&$r['etapa']==='firma'&&cert_actor_has($actor,'firmante')&&(int)$r['firmante_id']===$eid;
  if(!$canEdit&&!$canReview&&!$canSign){http_response_code(403);exit('Solicitud no autorizada');}
+ $datosSolicitud=cert_solicitud_datos_get($conn,$id);
  $persona=null;
  // No deducir identidad del solicitante a partir de una posición histórica sin vinculación estable.
  if($presencial){$link=['employee_id'=>(int)$presencial['beneficiario_id']];}else{$s=$conn->prepare('SELECT employee_id FROM cert_identidades WHERE usuario_id=?');$owner=(int)$r['usuario_id'];$s->bind_param('i',$owner);$s->execute();$link=$s->get_result()->fetch_assoc();$s->close();}
@@ -85,6 +88,7 @@ try {
  $today=(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d');
  $cutoff=substr((string)($persona['medicion_servicio']['calculated_at']??''),0,10);
  $stale=$cutoff!==$today;
+ $medicionValida=cert_labor_date($cutoff)!==null&&$cutoff<=$today&&!empty($persona['tiempo_laborado'])&&!empty($persona['tipo_servicios']);
  if($structured&&$initial!==null){
     $sex=mb_strtolower(trim((string)($persona['sex']??'')),'UTF-8');
     if(in_array($sex,['m','masculino','hombre'],true))$initial=str_replace('funcionario(a) activo(a)','funcionario activo',$initial);
@@ -194,7 +198,9 @@ try {
         if((int)($current['version']??0)!==$version)throw new DomainException('Existe una versión más reciente. Actualice la página.');
         if($action==='enviar'){
           if($r['tipo_certificacion']==='Policía inactivo')throw new DomainException('Formato en validación: confirme la fuente de fecha de baja y tiempo de servicio antes de habilitar la emisión.');
-          if($structured&&$stale)throw new DomainException('Actualice el cálculo laboral en RRHH2029 antes de enviar.');
+          if($structured&&!$medicionValida)throw new DomainException('No hay una medición laboral válida para revisar.');
+          if($structured&&$stale&&($_POST['aceptar_corte']??'')!=='1')throw new DomainException('Confirme que remite a revisión con el corte registrado, no con un cálculo de hoy.');
+          if($structured&&trim((string)($_POST['referencia']??''))==='')throw new DomainException('Ingrese la referencia de correspondencia.');
           if(cert_formato_pendiente($body))throw new DomainException('Complete todos los campos pendientes de la plantilla antes de enviar.');
           $access=cert_access_get($conn,$target);
           if(!$access['habilitado']||!in_array('revisor',$access['roles'],true)||!cert_directory_role_eligible($target))throw new DomainException('Seleccione un revisor habilitado.');
@@ -205,6 +211,8 @@ try {
         } else {
           $s=$conn->prepare('INSERT INTO cert_borradores(solicitud_id,contenido,pdf,autor_id) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE contenido=VALUES(contenido),pdf=VALUES(pdf),autor_id=VALUES(autor_id),version=version+1');
           $s->bind_param('issi',$id,$body,$pdf,$eid);$s->execute();$s->close();
+          if($target>0){$ra=cert_access_get($conn,$target);if(!$ra['habilitado']||!in_array('revisor',$ra['roles'],true)||!cert_directory_role_eligible($target))throw new DomainException('Seleccione un revisor habilitado.');}
+          cert_solicitud_revisor($conn,$id,$target>0?$target:null);
           $newVersion=$version+1;$json=json_encode($persona,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
           if(($_POST['validado']??'')==='1'){
             $s=$conn->prepare('INSERT INTO cert_validacion_datos(solicitud_id,version,datos_json,hash_datos,analista_id) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE version=VALUES(version),datos_json=VALUES(datos_json),hash_datos=VALUES(hash_datos),analista_id=VALUES(analista_id)');
@@ -217,7 +225,7 @@ try {
         }
         $event=$action==='enviar'?'elaborar':'guardar_borrador';$dest=$action==='enviar'?$target:null;
         $s=$conn->prepare("INSERT INTO cert_flujo_auditoria(solicitud_id,actor_id,accion,anterior,nuevo,destino_id,observacion) VALUES (?,?,?,'asignada',?,?,?)");
-        $note='Borrador de certificación';$s->bind_param('iissis',$id,$eid,$event,$next,$dest,$note);$s->execute();$s->close();$conn->commit();
+        $note=$action==='enviar'&&$structured&&$stale?'Enviado a revisión con corte laboral registrado al '.$cutoff.'; requiere actualización antes de remitir a firma.':'Borrador de certificación';$s->bind_param('iissis',$id,$eid,$event,$next,$dest,$note);$s->execute();$s->close();$conn->commit();
       }catch(Throwable $e){$conn->rollback();throw $e;}
       header('Location: '.($action==='enviar'?'panel.php?tab=analista&ok=1':'elaborar.php?id='.$id.'&ok=1'));exit;
     }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){error_log('Certificaciones: borrador '.get_class($e));$error='No se pudo guardar el documento.';}
@@ -233,7 +241,8 @@ try {
     $savedReference=$rm[1];$savedContent=substr($savedContent,strlen($rm[0]));
  }
  $reference=$error?(string)($_POST['referencia']??''):$savedReference;
- $motivo='';$iniciales='';
+ $motivo=trim(preg_replace('/[\r\n{}]+/u',' ',(string)($datosSolicitud['motivo']??'')));$iniciales='';
+ $revisorPreferido=(int)($error?($_POST['revisor']??0):($datosSolicitud['revisor_preferido']??0));
  if($structured&&$draft){
     if(preg_match('/^Para uso exclusivo: (.*)\.$/m',$draft['contenido'],$m)&&!cert_formato_pendiente($m[1]))$motivo=$m[1];
     if(preg_match('/^Iniciales de control: (.*)$/m',$draft['contenido'],$m)&&!cert_formato_pendiente($m[1]))$iniciales=$m[1];
@@ -256,7 +265,7 @@ include __DIR__.'/../../../header.php';
 <div class="container py-3" style="max-width:1500px">
 <div class="d-flex justify-content-between align-items-center mb-3"><div><h4 style="color:#003366"><?= $canEdit?'Elaborar certificación':($canSign?'Revisar para firma':'Revisar borrador') ?></h4><small class="text-muted">Solicitud #<?=$id?> · <?=el_e($r['tipo_certificacion'])?></small></div><a href="panel.php?tab=<?=$canEdit?'analista':($canSign?'firmante':'revisor')?>" class="btn btn-sm btn-outline-secondary">Volver</a></div>
 <?php if($error):?><div class="alert alert-warning py-2"><?=el_e($error)?></div><?php elseif(isset($_GET['ok'])):?><div class="alert alert-success py-2">Borrador guardado.</div><?php endif;?>
-<div class="row g-3"><div class="col-lg-4"><div class="row g-3"><div class="col-12"><div class="card mb-3"><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><hr><strong>Información laboral</strong><?php if($r['tipo_certificacion']==='Policía inactivo'):?><p class="mb-1">Estado RRHH: <?=el_e($persona['estado_rrhh']??'No disponible')?></p><p class="mb-1">Fecha de jubilación registrada: <?=el_e($persona['fecha_jubilacion']??'No disponible')?></p><small class="text-muted d-block mb-2">La fecha de jubilación no equivale necesariamente a la fecha efectiva de baja.</small><?php $hl=$persona['historial_laboral']??[];?><p class="mb-1">Categoría: <?=el_e(match($hl['categoria']??null){'police'=>'Policial','mnj'=>'MNJ',default=>'Por verificar'})?></p><p class="mb-1">Fecha del estado: <?=el_e($hl['fecha_estado']??'No disponible')?></p><?php foreach(($hl['advertencias']??[]) as $av):?><p class="small text-warning mb-1"><?=el_e($av)?></p><?php endforeach;?><details class="mb-2"><summary>Historial laboral (referencial)</summary><?php foreach(($hl['periodos']??[]) as $periodo):?><div class="border-bottom py-1"><?=el_e($periodo['employment_kind'])?> · <?=el_e($periodo['start_date'])?> — <?=el_e($periodo['end_date']??'Abierto')?> · <?=el_e($periodo['accion']??'Sin acción vinculada')?></div><?php endforeach;?><?php foreach(($hl['acciones']??[]) as $accion):?><div class="border-bottom py-1"><?=el_e($accion['action_date'])?> · <?=el_e($accion['codigo'])?> · <?=el_e($accion['accion'])?></div><?php endforeach;?></details><?php endif;?><p class="mb-1">Ingreso: <?=el_e($persona['fecha_inicio']??'Pendiente')?></p><p class="mb-1">Tiempo registrado: <?=el_e($persona['tiempo_laborado']??'Pendiente')?></p><p class="mb-1">Servicio: <?=el_e($persona['tipo_servicios']??'Pendiente')?></p><p class="mb-1">Fecha del cálculo: <?=el_e($persona['medicion_servicio']['calculated_at']??'Sin medición disponible')?></p><small>Verifique la vigencia y equivalencia del tiempo registrado antes de certificar.</small><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div></div></div>
+<div class="row g-3"><div class="col-lg-4"><div class="row g-3"><div class="col-12"><div class="card mb-3"><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><div class="small text-muted mb-2"><?=$presencial?'Atención presencial · Registrado por ID '.(int)$presencial['registrado_por'].' · Entrega: '.el_e($presencial['medio']):'Solicitud personal'?></div><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><hr><strong>Información laboral</strong><?php if($r['tipo_certificacion']==='Policía inactivo'):?><p class="mb-1">Estado RRHH: <?=el_e($persona['estado_rrhh']??'No disponible')?></p><p class="mb-1">Fecha de jubilación registrada: <?=el_e($persona['fecha_jubilacion']??'No disponible')?></p><small class="text-muted d-block mb-2">La fecha de jubilación no equivale necesariamente a la fecha efectiva de baja.</small><?php $hl=$persona['historial_laboral']??[];?><p class="mb-1">Categoría: <?=el_e(match($hl['categoria']??null){'police'=>'Policial','mnj'=>'MNJ',default=>'Por verificar'})?></p><p class="mb-1">Fecha del estado: <?=el_e($hl['fecha_estado']??'No disponible')?></p><?php foreach(($hl['advertencias']??[]) as $av):?><p class="small text-warning mb-1"><?=el_e($av)?></p><?php endforeach;?><details class="mb-2"><summary>Historial laboral (referencial)</summary><?php foreach(($hl['periodos']??[]) as $periodo):?><div class="border-bottom py-1"><?=el_e($periodo['employment_kind'])?> · <?=el_e($periodo['start_date'])?> — <?=el_e($periodo['end_date']??'Abierto')?> · <?=el_e($periodo['accion']??'Sin acción vinculada')?></div><?php endforeach;?><?php foreach(($hl['acciones']??[]) as $accion):?><div class="border-bottom py-1"><?=el_e($accion['action_date'])?> · <?=el_e($accion['codigo'])?> · <?=el_e($accion['accion'])?></div><?php endforeach;?></details><?php endif;?><p class="mb-1">Ingreso: <?=el_e($persona['fecha_inicio']??'Pendiente')?></p><p class="mb-1">Tiempo registrado: <?=el_e($persona['tiempo_laborado']??'Pendiente')?></p><p class="mb-1">Servicio: <?=el_e($persona['tipo_servicios']??'Pendiente')?></p><p class="mb-1">Fecha del cálculo: <?=el_e($persona['medicion_servicio']['calculated_at']??'Sin medición disponible')?></p><small>Verifique la vigencia y equivalencia del tiempo registrado antes de certificar.</small><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div></div></div>
 <div class="col-12"><div class="card"><div class="card-header bg-primary text-white py-2"><?=$canSign?'Control de firma':($canReview?'Control de revisión':'Borrador de certificación')?></div><div class="card-body">
 <?php if($canSign):?>
 <?php if($draft):?>
@@ -291,20 +300,20 @@ include __DIR__.'/../../../header.php';
 <label class="form-label small">Firmante institucional</label><select name="firmante" class="form-select form-select-sm mb-2" required><option value="">Seleccione firmante</option><?php foreach($firmantes as $f):?><option value="<?=(int)$f['employee_id']?>"><?=el_e($f['nombre'])?> · <?=el_e($f['posicion'])?></option><?php endforeach;?></select>
 <?php if(!$firmantes):?><p class="small text-muted">No hay firmantes activos habilitados distintos del analista y revisor.</p><?php endif;?>
 <div class="form-check mb-2"><input type="checkbox" name="aprobado" value="1" id="rev-approved" class="form-check-input" required><label for="rev-approved" class="form-check-label small">He revisado y apruebo esta versión.</label></div>
-<button name="accion" value="remitir_firma" class="btn btn-sm btn-primary w-100" <?=!$firmantes?'disabled':''?>>Aprobar y enviar a firma</button></form>
+<?php if($structured&&$stale):?><p class="alert alert-warning small py-2">Pendiente de medición laboral del día. Puede revisar el borrador o devolverlo al analista; no puede remitirlo a firma todavía.</p><?php endif;?><button name="accion" value="remitir_firma" class="btn btn-sm btn-primary w-100" <?=(!$firmantes||($structured&&$stale))?'disabled':''?>>Aprobar y enviar a firma</button></form>
 <hr><form method="post"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)$draft['version']?>">
 <label class="form-label small">Observaciones para el analista</label><textarea name="nota" class="form-control form-control-sm mb-2" rows="3" maxlength="1000" required placeholder="Indique las correcciones necesarias"></textarea>
 <button name="accion" value="corregir" class="btn btn-sm btn-outline-secondary w-100">Devolver al analista</button></form>
 <?php else:?><p class="small text-muted">No existe un borrador guardado.</p><?php endif;?>
 <?php else:?><p class="small text-muted">Hoja institucional común. <?php if($initial!==null):?>Formato preliminar cargado automáticamente. Los campos entre dobles llaves requieren información verificada antes de enviar.<?php else:?>Formato específico pendiente de recepción.<?php endif;?> El PDF no tiene validez oficial.</p>
 <form method="post" id="cert-editor"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><input type="hidden" name="hash_datos" value="<?=el_e($snapshot)?>"><?php if($canEdit):?><div class="form-check mb-3"><input type="checkbox" class="form-check-input" name="validado" id="cert-validado" value="1" <?=$validated?'checked':''?> <?=$persona?'':'disabled'?>><label class="form-check-label small" for="cert-validado">He verificado los datos de RRHH2029 y el respaldo del documento.</label></div><?php endif;?><?php if($canEdit):?><label class="form-label small">Referencia de correspondencia (propuesta)</label><input name="referencia" class="form-control form-control-sm mb-2" maxlength="57" value="<?=el_e($reference)?>" placeholder="DIREH/DEP-006/<?=el_e(substr($today,0,4))?>" style="text-transform:uppercase"><small class="text-muted d-block mb-2">Dirección / Departamento - número / año. Su asignación oficial requiere control de correspondencia.</small><?php endif;?><?php if($structured&&$canEdit):?>
-<?php if($stale):?><div class="alert alert-warning small py-2">El cálculo laboral no corresponde al día de hoy. Puede guardar el borrador, pero debe actualizar la medición en RRHH2029 antes de enviarlo.</div><?php endif;?>
+<?php if($stale):?><div class="alert alert-warning small py-2">La medición laboral corresponde al corte registrado. Puede remitir el borrador a revisión con ese corte; la remisión a firma y la firma requieren una medición del día.</div><?php if($medicionValida):?><label class="form-check small mb-2"><input type="checkbox" class="form-check-input" name="aceptar_corte" value="1"> Remitir a revisión con la fecha real del cálculo registrado, sin actualizar los días.</label><?php endif;?><?php endif;?>
 <label class="form-label small">Motivo del trámite</label><input name="motivo" class="form-control form-control-sm mb-2" maxlength="300" value="<?=el_e($motivo)?>" placeholder="Transcribir de la solicitud original">
 <label class="form-label small">Iniciales de control</label><input name="iniciales" class="form-control form-control-sm mb-2" maxlength="40" value="<?=el_e($iniciales)?>" placeholder="Iniciales autorizadas">
 <small class="text-muted">Los datos de RRHH son de solo lectura. El firmante se asignará en la etapa correspondiente.</small>
 <input type="hidden" name="contenido" value="">
 <?php else:?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($error&&$canEdit?(string)($_POST['contenido']??''):($savedContent??$initial??''))?></textarea><?php endif;?>
-<?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>"><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
+<?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>" <?=$revisorPreferido===(int)$rev['employee_id']?'selected':''?>><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
 <div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$r['tipo_certificacion']==='Policía inactivo'):?><small class="text-muted align-self-center">Borrador habilitado · Emisión pendiente de validar datos de baja.</small><?php endif;?><?php if($canEdit&&$draft&&$r['tipo_certificacion']!=='Policía inactivo'):?><button id="cert-send" name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
 </form><?php endif;?>
 <hr><details <?=$canEdit&&($history[0]['accion']??'')==='corregir'?'open':''?>><summary class="small fw-semibold">Historial de la solicitud</summary>
@@ -327,6 +336,10 @@ include __DIR__.'/../../../header.php';
  const validated=<?= $validated?'true':'false' ?>;
  const structured=<?= $structured?'true':'false' ?>;
  const stale=<?= $stale?'true':'false' ?>;
+ const medicionValida=<?= $medicionValida?'true':'false' ?>;
+ const corte=form.elements.aceptar_corte;
+ const reviewer=form.elements.revisor;
+ const requirements=()=>!ready||!validated||!checked.checked||saved===null||!same()||!reviewer.value||(structured&&(!medicionValida||!form.elements.motivo.value.trim()||!form.elements.iniciales.value.trim()||!form.elements.referencia.value.trim()||(stale&&!corte?.checked)));
  const savedFields=<?=json_encode([$motivo,$iniciales],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
  const savedReference=<?=json_encode($savedReference,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
  const saved=<?=json_encode($savedContent,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
@@ -334,7 +347,7 @@ include __DIR__.'/../../../header.php';
  endpoint.searchParams.set('id',<?= (int)$id ?>);endpoint.searchParams.set('preview','1');
  let timer, controller, seq=0, url=null, ready=false;
  const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim()===savedFields[1]):input.value.trim()===saved);
- const sync=()=>{if(send)send.disabled=!ready||!validated||!checked.checked||saved===null||(structured&&stale)||!same();};
+ const sync=()=>{if(send)send.disabled=requirements();};
  function invalidate(){
    clearTimeout(timer);if(controller)controller.abort();seq++;ready=false;sync();
    open.removeAttribute('href');open.classList.add('disabled');open.setAttribute('aria-disabled','true');
@@ -353,9 +366,11 @@ include __DIR__.'/../../../header.php';
    }catch(e){if(ticket!==seq||e.name==='AbortError')return;status.textContent='No se pudo actualizar. Verifique su sesión y pulse Actualizar vista.';ready=false;sync();}
  }
  checked.addEventListener('change',sync);
+ reviewer.addEventListener('change',sync);
+ if(corte)corte.addEventListener('change',sync);
  for(const field of [form.elements.referencia,...(structured?[form.elements.motivo,form.elements.iniciales]:[input])])field.addEventListener('input',()=>{invalidate();timer=setTimeout(render,650);});
  document.getElementById('cert-refresh').addEventListener('click',render);
- form.addEventListener('submit',e=>{if(e.submitter===send&&(!ready||!validated||!checked.checked||(structured&&stale)||!same()))e.preventDefault();});
+ form.addEventListener('submit',e=>{if(send&&e.submitter===send&&requirements())e.preventDefault();});
  window.addEventListener('pagehide',()=>{if(url)URL.revokeObjectURL(url);});
  sync();render();
 })();
