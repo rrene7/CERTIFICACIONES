@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/rrhh_peticionario.php';
 
 function cert_roles(): array {
-    return ['solicitante'=>'Solicitante','recepcion'=>'Recepción','analista'=>'Analista','revisor'=>'Revisor','firmante'=>'Firmante','supervisor'=>'Supervisor','administrador'=>'Administrador'];
+    return ['solicitante'=>'Solicitante','recepcion'=>'Recepción','analista'=>'Analista','revisor'=>'Revisor','firmante'=>'Firmante','supervisor'=>'Supervisor','administrador'=>'Administrador','atencion_presencial'=>'Atención presencial'];
 }
 function cert_access_install(mysqli $db): void {
     $db->query("CREATE TABLE IF NOT EXISTS cert_accesos (
