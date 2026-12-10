@@ -22,7 +22,7 @@ try{
     if($presencial)$r['nombre']=$presencial['beneficiario_nombre'];
     if(!$r||!in_array($r['etapa'],['firmada','despachada'],true)||($r['etapa']==='firmada'&&$r['estado']!=='pendiente')||(int)$r['firmado_por']!==(int)$r['firmante_id']){http_response_code(404);exit('Certificación firmada no disponible');}
     $canDispatch=$r['etapa']==='firmada'&&cert_actor_has($actor,'revisor')&&$eid===(int)$r['revisor_id'];
-    $allowed=$canDispatch||cert_actor_has($actor,'supervisor')||(cert_actor_has($actor,'revisor')&&$eid===(int)$r['revisor_id'])||(cert_actor_has($actor,'firmante')&&$eid===(int)$r['firmante_id'])||($r['etapa']==='despachada'&&$uid===(int)$r['usuario_id']);
+    $allowed=$canDispatch||cert_actor_has($actor,'supervisor')||(cert_actor_has($actor,'revisor')&&$eid===(int)$r['revisor_id'])||(cert_actor_has($actor,'firmante')&&$eid===(int)$r['firmante_id'])||($r['etapa']==='despachada'&&$uid===(int)$r['usuario_id']&&(!$presencial||cert_presencial_allowed($conn)));
     if(!$allowed){http_response_code(403);exit('Acceso denegado');}
     if(!hash_equals($r['sha256'],hash('sha256',$r['pdf']))){http_response_code(409);exit('Integridad del documento no verificada. No se permite el despacho.');}
     if(isset($_GET['pdf'])){
@@ -63,7 +63,7 @@ try{
     }
     $entregas=[];
     if($presencial&&$r['etapa']==='despachada'){
-        $st=$conn->prepare('SELECT medio,observacion,fecha FROM cert_entregas_presenciales WHERE solicitud_id=? ORDER BY id DESC LIMIT 30');
+        $st=$conn->prepare('SELECT actor_id,medio,observacion,fecha FROM cert_entregas_presenciales WHERE solicitud_id=? ORDER BY id DESC LIMIT 30');
         $st->bind_param('i',$id);$st->execute();$entregas=$st->get_result()->fetch_all(MYSQLI_ASSOC);$st->close();
     }
     $identity=json_decode($r['identidad_json'],true)?:[];
@@ -87,7 +87,7 @@ include __DIR__.'/../../../header.php';
 <?php if($presencial['medio']==='whatsapp'&&preg_match('/^507[0-9]{8}$/D',$tel)):?><a class="btn btn-sm btn-outline-success w-100 mb-2" href="<?=de_e('https://wa.me/'.$tel.'?text='.rawurlencode($msg))?>" target="_blank" rel="noopener noreferrer">Abrir WhatsApp</a><p class="small text-muted">Adjunte manualmente el PDF descargado. Verifique el destinatario.</p><?php elseif($presencial['medio']==='correo'&&filter_var($presencial['correo'],FILTER_VALIDATE_EMAIL)):?><a class="btn btn-sm btn-outline-primary w-100 mb-2" href="<?=de_e('mailto:'.$presencial['correo'].'?subject='.rawurlencode('Certificación institucional').'&body='.rawurlencode($msg))?>">Abrir correo</a><p class="small text-muted">Adjunte manualmente el PDF desde el correo institucional.</p><?php endif;?>
 <form method="post"><?=csrf_input()?><input type="hidden" name="medio" value="<?=de_e($presencial['medio'])?>"><label class="form-label">Referencia de entrega o envío</label><textarea class="form-control form-control-sm mb-2" name="observacion" required minlength="10" maxlength="500" rows="2" placeholder="Fecha, comprobante o identificación de retiro"></textarea><label class="form-check mb-2"><input type="checkbox" name="confirmado" value="1" class="form-check-input" required> Confirmo que efectué la entrega o el envío.</label><button class="btn btn-sm btn-primary w-100" name="accion" value="registrar_entrega">Registrar entrega efectuada</button></form>
 <?php endif;?>
-<?php foreach($entregas as $ent):?><div class="border-top mt-2 pt-2"><strong><?=de_e($ent['medio'])?></strong> · <?=de_e($ent['fecha'])?><div><?=de_e($ent['observacion'])?></div></div><?php endforeach;?>
+<?php foreach($entregas as $ent):?><div class="border-top mt-2 pt-2"><strong><?=de_e($ent['medio'])?></strong> · <?=de_e($ent['fecha'])?><div class="text-muted">Responsable institucional #<?=(int)$ent['actor_id']?></div><div><?=de_e($ent['observacion'])?></div></div><?php endforeach;?>
 <?php endif;?>
 </div></div></div><div class="col-lg-8"><div class="card"><div class="card-header bg-primary text-white">Vista previa del PDF firmado</div><iframe title="Certificación firmada" src="?id=<?=$id?>&amp;pdf=1#toolbar=0&amp;navpanes=0&amp;view=FitH" style="width:100%;height:clamp(560px,85vh,1100px);border:0"></iframe></div></div></div></div>
 <?php include __DIR__.'/../../../footer.php';?>
