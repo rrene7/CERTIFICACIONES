@@ -2,7 +2,7 @@
 </main>
 <footer class="text-center text-white mt-5 w-100" style="background-color:#003366;">
     <div class="container p-4">
-        <h6 class="fw-bold">2025 – Año de la Alfabetización</h6>
+        <h6 class="fw-bold">Sistema de Certificaciones</h6>
         <p class="mb-3">Policía Nacional de Panamá</p>
         <section class="mb-3">
             <a class="btn btn-outline-light btn-floating m-1" href="https://www.facebook.com/PNPma/" target="_blank"><i class="fab fa-facebook-f"></i></a>
