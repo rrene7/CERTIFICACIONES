@@ -31,7 +31,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['auth_method'] ?? '') === '
         $username = trim((string) ($_POST['username'] ?? ''));
         $password = (string) ($_POST['password'] ?? '');
         $token = $username !== '' && $password !== '' ? cert_institutional_password_token($username, $password) : null;
-        if ($token !== null && cert_institutional_login($conn, $token)) {
+        try { $institucionalOk=$token!==null && cert_institutional_login($conn,$token); }
+        catch(Throwable $ex){error_log('Certificaciones: autenticación institucional no disponible '.get_class($ex));$institucionalOk=false;}
+        if ($institucionalOk) {
             session_write_close();
             header('Location: recursos_humanos/modulos/certificaciones/panel.php'); exit;
         }
