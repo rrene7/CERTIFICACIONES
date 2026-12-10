@@ -3,6 +3,7 @@ require_once __DIR__.'/../../../includes/check_auth.php';
 require_once __DIR__.'/../../../includes/security.php';
 require_once __DIR__.'/../../../db.php';
 require_once __DIR__.'/flujo.php';
+require_once __DIR__.'/atencion_presencial.php';
 header('Cache-Control: private, no-store');
 function cp_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 $uid=(int)($_SESSION['usuario_id']??0);
@@ -13,8 +14,9 @@ if (!$active) {http_response_code(403);exit('Acceso denegado');}
 $tabs=['mis'=>'Mis solicitudes'];$actor=null;$error='';$rows=[];$analistas=[];$asignados=[];$total=0;
 $labels=['pendiente'=>'Pendiente','recibida'=>'Recibida','asignada'=>'Asignada','subsanacion'=>'Por subsanar','revision'=>'En revisión','firma'=>'En firma','firmada'=>'Firmada','despachada'=>'Despachada','en_proceso'=>'En proceso (anterior)','completada'=>'Completada','rechazada'=>'Rechazada'];
 try {
-    cert_access_install($conn);cert_work_install($conn);$actor=cert_actor($conn);
+    cert_access_install($conn);cert_work_install($conn);cert_presencial_install($conn);$actor=cert_actor($conn);
     foreach(['recepcion'=>'Recepción','analista'=>'Mis asignaciones','revisor'=>'Revisión y despacho','firmante'=>'Firma','supervisor'=>'Supervisión'] as $role=>$label) if(cert_actor_has($actor,$role))$tabs[$role]=$label;
+    if(cert_presencial_allowed($conn))$tabs['presencial']='Atenciones registradas';
 } catch(Throwable $e){error_log('Certificaciones: inicio panel '.get_class($e));$error='No se pudo cargar la configuración de accesos.';}
 $tab=(string)($_GET['tab']??'mis');
 if(!isset($tabs[$tab])){http_response_code(403);exit('Bandeja no autorizada');}
@@ -24,10 +26,11 @@ $page=max(1,min(100000,(int)($_GET['page']??1)));$per=20;
 $eid=(int)($actor['employee_id']??0);
 $stage="COALESCE(CONVERT(f.etapa USING utf8mb4) COLLATE utf8mb4_unicode_ci, CONVERT(s.estado USING utf8mb4) COLLATE utf8mb4_unicode_ci)";
 $scope=match($tab){
- 'mis'=>"s.usuario_id=$uid",
+ 'mis'=>"s.usuario_id=$uid AND p.solicitud_id IS NULL",
+ 'presencial'=>"s.usuario_id=$uid AND p.solicitud_id IS NOT NULL",
  'recepcion'=>"s.estado='pendiente' AND $stage IN ('pendiente','recibida','subsanacion')",
  'analista'=>"s.estado='pendiente' AND f.analista_id=$eid AND f.etapa='asignada'",
- 'revisor'=>"s.estado='pendiente' AND f.revisor_id=$eid AND f.etapa IN ('revision','firmada')",
+ 'revisor'=>"s.estado='pendiente' AND f.revisor_id=$eid AND f.etapa IN ('revision','firmada','despachada')",
  'firmante'=>"s.estado='pendiente' AND f.firmante_id=$eid AND f.etapa='firma'",
  'supervisor'=>'1=1',
  default=>'1=0'
@@ -43,13 +46,13 @@ try {
  }
 } catch(Throwable $e){error_log('Certificaciones: acción panel '.get_class($e));$error='No se pudo completar la operación. Verifique permisos, asignación y estado.';}
 try {
- $from=' FROM solicitudes_certificaciones s JOIN usuarios u ON u.id=s.usuario_id LEFT JOIN cert_flujo f ON f.solicitud_id=s.id';
+ $from=' FROM solicitudes_certificaciones s JOIN usuarios u ON u.id=s.usuario_id LEFT JOIN cert_flujo f ON f.solicitud_id=s.id LEFT JOIN cert_atencion_presencial p ON p.solicitud_id=s.id';
  $where=" WHERE ($scope)";
- if($q!==''){$like=$conn->real_escape_string('%'.$q.'%');$where.=" AND (u.nombre LIKE '$like' OR s.tipo_certificacion LIKE '$like' OR CAST(s.id AS CHAR) LIKE '$like')";}
+ if($q!==''){$like=$conn->real_escape_string('%'.$q.'%');$where.=" AND (COALESCE(p.beneficiario_nombre,u.nombre) LIKE '$like' OR s.tipo_certificacion LIKE '$like' OR CAST(s.id AS CHAR) LIKE '$like')";}
  if($estado!=='')$where.=" AND $stage='".$conn->real_escape_string($estado)."'";
  $total=(int)$conn->query("SELECT COUNT(*) total".$from.$where)->fetch_assoc()['total'];
  $page=min($page,max(1,(int)ceil($total/$per)));$offset=($page-1)*$per;
- $rows=$conn->query("SELECT s.id,s.usuario_id,s.tipo_certificacion,s.fecha_solicitud,s.archivo_solicitud,s.archivo_pdf,s.estado,u.nombre,$stage AS etapa,f.analista_id".$from.$where." ORDER BY s.fecha_solicitud ".($tab==='mis'?'DESC':'ASC')." LIMIT $per OFFSET $offset")->fetch_all(MYSQLI_ASSOC);
+ $rows=$conn->query("SELECT s.id,s.usuario_id,s.tipo_certificacion,s.fecha_solicitud,s.archivo_solicitud,s.archivo_pdf,s.estado,COALESCE(p.beneficiario_nombre,u.nombre) AS nombre,p.solicitud_id AS presencial,$stage AS etapa,f.analista_id".$from.$where." ORDER BY s.fecha_solicitud ".($tab==='mis'?'DESC':'ASC')." LIMIT $per OFFSET $offset")->fetch_all(MYSQLI_ASSOC);
 }catch(Throwable $e){error_log('Certificaciones: consulta panel ['.$tab.'] '.get_class($e).' codigo '.$e->getCode().': '.$e->getMessage());$error='No se pudo cargar la bandeja.';}
 try {
  if(in_array($tab,['recepcion','supervisor'],true)){
@@ -96,8 +99,8 @@ include __DIR__.'/../../../header.php';
 <div class="card cert-list"><div class="cert-list-header"><span><i class="fa-solid fa-clock-rotate-left me-2"></i><?=cp_e($tabs[$tab])?></span><span class="cert-count"><?=$total?> solicitudes</span></div><div class="card-body p-0">
 <div class="table-responsive"><table class="table table-sm table-striped table-hover align-middle mb-0"><thead class="table-light"><tr><th>N.º</th><th>Funcionario / certificación</th><th>Fecha</th><th>Estado</th><?php if($tab!=='mis'):?><th>Analista asignado</th><?php endif;?><th>Solicitud original</th><th>Certificación generada</th><?php if($tab!=='mis'):?><th>Acción</th><?php endif;?></tr></thead><tbody>
 <?php $statusStyles=['pendiente'=>'bg-warning text-dark','recibida'=>'bg-info text-dark','asignada'=>'bg-primary text-white','subsanacion'=>'bg-warning text-dark','revision'=>'bg-primary text-white','firma'=>'bg-secondary text-white','firmada'=>'bg-success text-white','despachada'=>'bg-success text-white','en_proceso'=>'bg-info text-dark','completada'=>'bg-success text-white','rechazada'=>'bg-danger text-white']; foreach($rows as $r):$stage=$r['etapa'];$id=(int)$r['id'];?>
-<tr><td><?=$id?></td><td><strong><?=cp_e($r['nombre'])?></strong><div class="small text-muted"><?=cp_e($r['tipo_certificacion'])?></div></td><td><?=cp_e($r['fecha_solicitud'])?></td><td><span class="badge <?=cp_e($statusStyles[$stage]??'bg-secondary text-white')?>"><?=cp_e($labels[$stage]??$stage)?></span></td><?php if($tab!=='mis'):?><td><?php $aid=(int)($r['analista_id']??0);$person=$asignados[$aid]??null;if($person):?><strong><?=cp_e($person['nombre'])?></strong><div class="small text-muted">Posición <?=cp_e($person['legacy_position'])?></div><?php elseif($aid):?><span class="small text-muted">Funcionario #<?=$aid?> · nombre no disponible</span><?php else:?><span class="text-muted small">Sin asignar</span><?php endif;?></td><?php endif;?><td><?php if($r['archivo_solicitud']):?><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>"><i class="fa-solid fa-file-pdf"></i> Ver solicitud</a><?php else:?>—<?php endif;?></td>
-<td><?php if($tab==='mis'&&$stage==='despachada'):?><a class="btn btn-sm btn-outline-success" href="despacho.php?id=<?=$id?>&amp;pdf=1&amp;descargar=1"><i class="fa-solid fa-download me-1"></i> Descargar certificación</a><?php elseif(in_array($stage,['firmada','despachada'],true)&&($tab==='supervisor'||$tab==='revisor')):?><a class="btn btn-sm btn-outline-success" href="despacho.php?id=<?=$id?>"><i class="fa-solid fa-file-pdf"></i> Ver firmada</a><?php elseif($tab==='mis'&&$r['archivo_pdf']&&$r['estado']==='completada'):?><a class="btn btn-sm btn-outline-success" href="documento.php?id=<?=$id?>&amp;final=1" target="_blank" rel="noopener">Ver certificación</a><?php elseif($stage==='firmada'&&$tab==='mis'):?><span class="text-muted small">Pendiente de despacho</span><?php else:?><span class="text-muted small">—</span><?php endif;?></td>
+<tr><td><?=$id?></td><td><strong><?=cp_e($r['nombre'])?></strong><div class="small text-muted"><?=cp_e($r['tipo_certificacion'])?><?=$r['presencial']?' · Presencial':''?></div></td><td><?=cp_e($r['fecha_solicitud'])?></td><td><span class="badge <?=cp_e($statusStyles[$stage]??'bg-secondary text-white')?>"><?=cp_e($labels[$stage]??$stage)?></span></td><?php if($tab!=='mis'):?><td><?php $aid=(int)($r['analista_id']??0);$person=$asignados[$aid]??null;if($person):?><strong><?=cp_e($person['nombre'])?></strong><div class="small text-muted">Posición <?=cp_e($person['legacy_position'])?></div><?php elseif($aid):?><span class="small text-muted">Funcionario #<?=$aid?> · nombre no disponible</span><?php else:?><span class="text-muted small">Sin asignar</span><?php endif;?></td><?php endif;?><td><?php if($r['archivo_solicitud']):?><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>"><i class="fa-solid fa-file-pdf"></i> Ver solicitud</a><?php else:?>—<?php endif;?></td>
+<td><?php if($tab==='mis'&&$stage==='despachada'):?><a class="btn btn-sm btn-outline-success" href="despacho.php?id=<?=$id?>&amp;pdf=1&amp;descargar=1"><i class="fa-solid fa-download me-1"></i> Descargar certificación</a><?php elseif(in_array($stage,['firmada','despachada'],true)&&($tab==='supervisor'||$tab==='revisor'||($tab==='presencial'&&$stage==='despachada'))):?><a class="btn btn-sm btn-outline-success" href="despacho.php?id=<?=$id?>"><i class="fa-solid fa-file-pdf"></i> Ver firmada</a><?php elseif($tab==='mis'&&$r['archivo_pdf']&&$r['estado']==='completada'):?><a class="btn btn-sm btn-outline-success" href="documento.php?id=<?=$id?>&amp;final=1" target="_blank" rel="noopener">Ver certificación</a><?php elseif($stage==='firmada'&&$tab==='mis'):?><span class="text-muted small">Pendiente de despacho</span><?php else:?><span class="text-muted small">—</span><?php endif;?></td>
 <?php if($tab!=='mis'):?><td>
 <?php if($tab==='recepcion'&&$stage==='pendiente'):?>
 <form method="post"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><button name="accion" value="recibir" class="btn btn-sm btn-primary">Recibir</button></form>
