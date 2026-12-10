@@ -34,11 +34,13 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !csrf_verify($_POST['csrf_token'] ?
 
 require_once __DIR__.'/rrhh_peticionario.php';
 require_once __DIR__.'/catalogo.php';
+require_once __DIR__.'/solicitud_datos.php';
 require_once __DIR__.'/atencion_presencial.php';
 $presencial=($_POST['modo']??'personal')==='presencial';
 $correo='';$medio='presencial';$actor=null;
 try {
     cert_presencial_install($conn);
+    cert_solicitud_datos_install($conn);
     if($presencial){
         if(!cert_presencial_allowed($conn)){http_response_code(403);exit('Atención presencial no autorizada');}
         $actor=cert_actor($conn);
@@ -234,6 +236,7 @@ $stmt->bind_param('issssssssss',
 $stmt->execute();
 $solicitud_id = (int)$conn->insert_id;
 $stmt->close();
+cert_solicitud_motivo($conn,$solicitud_id,cert_limit($otros,300));
 if($presencial){
     $bname=(string)$peticionario['nombre'];$registrador=(int)$actor['employee_id'];$telefono=mb_substr(trim((string)$telefono),0,30);$bid=(int)$peticionario['id'];
     $s=$conn->prepare("INSERT INTO cert_atencion_presencial(solicitud_id,beneficiario_id,beneficiario_nombre,registrado_por,correo,telefono,medio,consentimiento) VALUES (?,?,?,?,?,?,?,1)");
