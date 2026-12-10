@@ -8,6 +8,24 @@ header('Cache-Control: private, no-store');
 $peticionario = null;
 try { $peticionario = cert_rrhh_peticionario($conn); }
 catch (Throwable $e) { error_log('Certificaciones: consulta RRHH no disponible'); }
+require_once __DIR__.'/atencion_presencial.php';
+$presencialAllowed=false;$modo='personal';$resultados=[];$busqueda='';$seleccion=0;$errorPresencial='';
+try{
+    $presencialAllowed=cert_presencial_allowed($conn);
+    if(($_GET['modo']??'')==='presencial'){
+        if(!$presencialAllowed){http_response_code(403);exit('Atención presencial no autorizada');}
+        $modo='presencial';$peticionario=null;
+        $busqueda=mb_substr(trim((string)($_POST['buscar']??'')),0,100);
+        $seleccion=filter_var($_POST['beneficiario_id']??0,FILTER_VALIDATE_INT)?:0;
+        if($_SERVER['REQUEST_METHOD']==='POST'){
+            if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Sesión expirada');}
+            $pdo=cert_directory_db();
+            if($seleccion)$peticionario=cert_presencial_person($pdo,$seleccion);
+            elseif($busqueda!=='')$resultados=cert_presencial_search($pdo,$busqueda);
+        }
+    }
+}catch(Throwable $ex){$errorPresencial='No se pudo consultar el directorio. Verifique los permisos de lectura.';if($modo==='presencial')$peticionario=null;}
+if($modo==='personal'&&($peticionario['estado']??'')!=='Activo')$peticionario=null;
 function cert_val($key) { global $peticionario; return htmlspecialchars((string)($peticionario[$key] ?? ''), ENT_QUOTES, 'UTF-8'); }
 include __DIR__ . '/../../../header.php';
 ?>
@@ -32,8 +50,16 @@ include __DIR__ . '/../../../header.php';
         <a href="panel.php" class="btn btn-outline-secondary btn-sm"><i class="fa-solid fa-list me-1"></i> Mis solicitudes</a>
       </div>
 
+      <?php if($presencialAllowed):?><div class="d-flex gap-2 mb-3"><a href="index.php" class="btn btn-sm <?=$modo==='personal'?'btn-primary':'btn-outline-primary'?>">Solicitud personal</a><a href="?modo=presencial" class="btn btn-sm <?=$modo==='presencial'?'btn-primary':'btn-outline-primary'?>">Atención presencial</a></div><?php endif;?>
+      <?php if($modo==='presencial'):?>
+      <fieldset><legend>Buscar peticionario en RRHH2029</legend>
+      <form method="post" action="?modo=presencial" class="d-flex gap-2"><?=csrf_input()?><input name="buscar" class="form-control" maxlength="100" required placeholder="Posición actual, última posición, cédula o nombre" value="<?=htmlspecialchars($busqueda,ENT_QUOTES,'UTF-8')?>"><button class="btn btn-primary">Buscar</button></form>
+      <?php if($errorPresencial):?><p class="text-danger small mt-2"><?=htmlspecialchars($errorPresencial,ENT_QUOTES,'UTF-8')?></p><?php endif;?>
+      <?php foreach($resultados as $b):?><form method="post" action="?modo=presencial" class="d-flex align-items-center justify-content-between border-bottom py-2 small"><?=csrf_input()?><input type="hidden" name="beneficiario_id" value="<?=(int)$b['id']?>"><span><?=htmlspecialchars($b['nombre'].' · '.$b['posicion'].' · '.$b['cedula'].' · '.$b['estado_rrhh'],ENT_QUOTES,'UTF-8')?></span><button class="btn btn-sm btn-outline-primary">Seleccionar</button></form><?php endforeach;?>
+      <?php if($busqueda!==''&&!$resultados&&!$errorPresencial):?><p class="small text-muted mt-2">No se encontraron coincidencias.</p><?php endif;?>
+      </fieldset><?php endif;?>
       <form action="generar_pdf.php" method="POST" enctype="multipart/form-data" class="needs-validation" novalidate>
-        <?php echo csrf_input(); ?>
+        <?php echo csrf_input(); ?><input type="hidden" name="modo" value="<?=htmlspecialchars($modo,ENT_QUOTES,'UTF-8')?>"><?php if($modo==='presencial'):?><input type="hidden" name="beneficiario_id" value="<?=(int)($peticionario['id']??0)?>"><?php endif;?>
 
         <fieldset>
           <legend><i class="fa-solid fa-file-lines me-1"></i> Información de la solicitud</legend>
@@ -84,7 +110,7 @@ include __DIR__ . '/../../../header.php';
           <?php if ($peticionario): ?>
           <p class="small text-success mb-2"><i class="fa-solid fa-check-circle me-1"></i> Datos verificados en RRHH2029</p>
           <?php else: ?>
-          <div class="alert alert-warning py-2 small">No se pudo verificar su vinculación con RRHH2029. Consulte al administrador antes de registrar una solicitud.</div>
+          <div class="alert alert-warning py-2 small"><?=$modo==='presencial'?'Seleccione un peticionario válido antes de registrar.':'No se pudo verificar su vinculación activa con RRHH2029.'?></div>
           <?php endif; ?>
           <div class="row g-2">
             <div class="col-md-3">
@@ -138,6 +164,7 @@ include __DIR__ . '/../../../header.php';
           </div>
         </fieldset>
 
+        <?php if($modo==='presencial'):?><fieldset><legend>Contacto y entrega</legend><div class="row g-2"><div class="col-md-7"><label class="form-label">Correo electrónico</label><input type="email" name="correo_entrega" maxlength="254" class="form-control"></div><div class="col-md-5"><label class="form-label">Medio preferido</label><select name="medio_entrega" class="form-select"><option value="presencial">Retiro presencial</option><option value="correo">Correo electrónico</option><option value="whatsapp">WhatsApp</option></select></div></div><label class="form-check small mt-2"><input class="form-check-input" type="checkbox" name="consentimiento" value="1" required> Identidad y contacto verificados; el peticionario autoriza el medio de entrega seleccionado.</label></fieldset><?php endif;?>
         <fieldset><legend><i class="fa-solid fa-paperclip me-1"></i> Documentos de respaldo</legend><p class="small text-muted mb-2">Adjuntar cédula u otros documentos de respaldo (PDF, JPG, PNG). El almacenamiento de adjuntos aún no está habilitado.</p><input type="file" name="archivos[]" class="form-control" multiple accept=".pdf,.jpg,.jpeg,.png" disabled></fieldset>
         <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
           <button type="submit" <?= $peticionario ? '' : 'disabled' ?> class="btn btn-dnrh" style="background-color:#002B7F;color:#fff;border:none;"><i class="fa-solid fa-check me-1"></i> Registrar solicitud</button>
