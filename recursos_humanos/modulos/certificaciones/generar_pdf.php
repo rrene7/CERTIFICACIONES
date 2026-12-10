@@ -14,6 +14,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['vista'])) {
     $st->bind_result($archivo);
     if (!$st->fetch()) { http_response_code(404); exit('Documento no encontrado'); }
     $st->close();
+    require_once __DIR__.'/atencion_presencial.php';
+    cert_presencial_install($conn);
+    if(cert_presencial_get($conn,(int)$id)&&!cert_presencial_allowed($conn)){http_response_code(403);exit('Acceso no autorizado');}
     $base = realpath(__DIR__ . '/pdfs');
     $file = realpath(__DIR__ . '/pdfs/' . basename((string)$archivo));
     if (!$base || !$file || dirname($file) !== $base || !is_file($file)) { http_response_code(404); exit('Documento no encontrado'); }
