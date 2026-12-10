@@ -44,6 +44,7 @@ function cert_institutional_claims(string $token): ?array {
 
 function cert_institutional_login(mysqli $db, string $token): bool {
     $claims = cert_institutional_claims($token); if (!$claims) return false;
+    if(!cert_directory_role_eligible((int)$claims['employee_id']))return false;
     cert_access_install($db);
     $uid = cert_sso_reference($db, ['id'=>(int)$claims['sub'], 'employee_id'=>(int)$claims['employee_id'], 'name'=>(string)$claims['name']]);
     cert_session_start(); session_regenerate_id(true); $_SESSION=[];
