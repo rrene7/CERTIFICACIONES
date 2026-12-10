@@ -2,6 +2,7 @@
 require_once __DIR__.'/../../../includes/check_auth.php';
 require_once __DIR__.'/../../../db.php';
 require_once __DIR__.'/accesos.php';
+require_once __DIR__.'/atencion_presencial.php';
 $id=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
 $uid=(int)($_SESSION['usuario_id']??0);
 if(!$id||!$uid){http_response_code(403);exit('Acceso denegado');}
@@ -10,7 +11,9 @@ try{
  $s->bind_param('i',$id);$s->execute();$r=$s->get_result()->fetch_assoc();$s->close();
  $s=$conn->prepare('SELECT id FROM usuarios WHERE id=? AND activo=1');$s->bind_param('i',$uid);$s->execute();$active=$s->get_result()->fetch_assoc();$s->close();
  if(!$r||!$active){http_response_code(404);exit('Documento no disponible');}
- $owner=(int)$r['usuario_id']===$uid;
+ cert_presencial_install($conn);
+ $presencial=cert_presencial_get($conn,$id);
+ $owner=(int)$r['usuario_id']===$uid&&(!$presencial||cert_presencial_allowed($conn));
  $a=cert_actor($conn);$eid=(int)($a['employee_id']??0);
  $stage=$r['etapa']??$r['estado'];
  $allowed=$owner||cert_actor_has($a,'supervisor')||(cert_actor_has($a,'recepcion')&&in_array($stage,['pendiente','recibida','subsanacion'],true))||(cert_actor_has($a,'analista')&&$eid===(int)$r['analista_id'])||(cert_actor_has($a,'revisor')&&$eid===(int)$r['revisor_id'])||(cert_actor_has($a,'firmante')&&$eid===(int)$r['firmante_id']);
