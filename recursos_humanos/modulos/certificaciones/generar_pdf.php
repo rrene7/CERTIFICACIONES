@@ -31,8 +31,25 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !csrf_verify($_POST['csrf_token'] ?
 
 require_once __DIR__.'/rrhh_peticionario.php';
 require_once __DIR__.'/catalogo.php';
-try { $peticionario = cert_rrhh_peticionario($conn); }
-catch (Throwable $e) { error_log('Certificaciones: consulta RRHH no disponible'); $peticionario = null; }
+require_once __DIR__.'/atencion_presencial.php';
+$presencial=($_POST['modo']??'personal')==='presencial';
+$correo='';$medio='presencial';$actor=null;
+try {
+    cert_presencial_install($conn);
+    if($presencial){
+        if(!cert_presencial_allowed($conn)){http_response_code(403);exit('Atención presencial no autorizada');}
+        $actor=cert_actor($conn);
+        $bid=filter_var($_POST['beneficiario_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        $peticionario=$bid?cert_presencial_person(cert_directory_db(),$bid):null;
+        $correo=trim((string)($_POST['correo_entrega']??''));
+        $medio=(string)($_POST['medio_entrega']??'');
+        $tel=preg_replace('/[\s()+-]/','',(string)($_POST['telefono']??''));
+        if(($_POST['consentimiento']??'')!=='1'||!in_array($medio,['presencial','correo','whatsapp'],true)||strlen($correo)>254||($correo!==''&&!filter_var($correo,FILTER_VALIDATE_EMAIL))||($medio==='correo'&&$correo==='')||($medio==='whatsapp'&&!preg_match('/^(?:507)?[0-9]{8}$/D',$tel))){http_response_code(422);exit('Verifique el consentimiento y los datos de entrega.');}
+    }else{
+        $peticionario=cert_rrhh_peticionario($conn);
+        if(($peticionario['estado']??'')!=='Activo')$peticionario=null;
+    }
+}catch(Throwable $e){error_log('Certificaciones: consulta RRHH no disponible');$peticionario=null;}
 if (!$peticionario) { http_response_code(403); exit('No se pudo verificar su vinculación con RRHH2029.'); }
 
 function capitalizar($texto) { return ucwords(mb_strtolower(trim($texto), 'UTF-8')); }
@@ -64,6 +81,11 @@ $uid=(int)($_SESSION['usuario_id'] ?? 0);
 if (!$uid || !in_array($tipo,$catalogo,true) || trim($nombre)==='' || trim($cedula)==='' || !in_array($estado,['Activo','Jubilado','Inactivo','Q.E.P.D.','Parentesco'],true)) {
     http_response_code(422); exit('Complete los datos requeridos de la solicitud.');
 }
+if($presencial){
+    $expected=match($tipo){'Policía activo'=>['police','Activo'],'Policía inactivo'=>['police','Inactivo'],'MNJ activo'=>['mnj','Activo'],'MNJ inactivo'=>['mnj','Inactivo'],default=>null};
+    $actualEstado=$estado==='Jubilado'?'Inactivo':$estado;
+    if($expected&&[$peticionario['categoria'],$actualEstado]!==$expected){http_response_code(422);exit('La certificación no corresponde a la categoría o estado del peticionario.');}
+}else if(in_array($tipo,['Policía inactivo','MNJ inactivo'],true)){http_response_code(422);exit('La certificación de inactivos se tramita por atención presencial.');}
 $pdf = new FPDF('P','mm','Letter');
 $pdf->SetMargins(15,12,15);
 $pdf->SetAutoPageBreak(false);
@@ -87,7 +109,7 @@ $pdf->Ln(3);
 $pdf->MultiCell(0,5,cert_text($director),0,'L');
 $pdf->Ln(4);
 $pdf->Cell(0,5,cert_text('Señor Director:'),0,1);
-$pdf->MultiCell(0,5,cert_text('Con muestras de respeto, solicito, de no mediar inconveniente, la siguiente certificación:'),0,'L');
+$pdf->MultiCell(0,5,cert_text($presencial?'Solicitud registrada por atención presencial a petición del beneficiario indicado.':'Con muestras de respeto, solicito, de no mediar inconveniente, la siguiente certificación:'),0,'L');
 $pdf->Ln(2);
 // Mantener el formulario original y agregar la selección ampliada sin aumentar su altura.
 $opcionesOriginales = [
@@ -194,6 +216,8 @@ $pdf->Output('F', $ruta_pdf);
 $usuario_id = (int)($_SESSION['usuario_id'] ?? 0);
 $est_func   = $estado;
 $fecha_jubilacion = $fecha_jubilacion === '' ? null : $fecha_jubilacion;
+try {
+$conn->begin_transaction();
 $stmt = $conn->prepare("INSERT INTO solicitudes_certificaciones (
     usuario_id, tipo_certificacion, estado_laboral, estado_funcional,
     rango, posicion, planilla, telefono_localizable, director_dnrh,
@@ -207,7 +231,14 @@ $stmt->bind_param('issssssssss',
 $stmt->execute();
 $solicitud_id = (int)$conn->insert_id;
 $stmt->close();
+if($presencial){
+    $bname=(string)$peticionario['nombre'];$registrador=(int)$actor['employee_id'];$telefono=mb_substr(trim((string)$telefono),0,30);$bid=(int)$peticionario['id'];
+    $s=$conn->prepare("INSERT INTO cert_atencion_presencial(solicitud_id,beneficiario_id,beneficiario_nombre,registrado_por,correo,telefono,medio,consentimiento) VALUES (?,?,?,?,?,?,?,1)");
+    $s->bind_param('iisisss',$solicitud_id,$bid,$bname,$registrador,$correo,$telefono,$medio);$s->execute();$s->close();
+}
 auditar($conn, (int)($_SESSION['usuario_id'] ?? 0), "crear_solicitud", "solicitudes_certificaciones", $solicitud_id, null);
+$conn->commit();
+}catch(Throwable $e){$conn->rollback();if(is_file($ruta_pdf))unlink($ruta_pdf);error_log('Certificaciones: registro no disponible '.get_class($e));http_response_code(503);exit('No se pudo registrar la solicitud.');}
 $conn->close();
 ?>
 <!DOCTYPE html>
