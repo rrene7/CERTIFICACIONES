@@ -22,7 +22,7 @@ try{
     if(!$allowed){http_response_code(403);exit('Acceso denegado');}
     if(!hash_equals($r['sha256'],hash('sha256',$r['pdf']))){http_response_code(409);exit('Integridad del documento no verificada. No se permite el despacho.');}
     if(isset($_GET['pdf'])){
-        header('Content-Type: application/pdf');header('X-Content-Type-Options: nosniff');header('Content-Disposition: inline; filename="certificacion-firmada-'.$id.'.pdf"');echo $r['pdf'];exit;
+        header('Content-Type: application/pdf');header('X-Content-Type-Options: nosniff');header('Content-Disposition: '.(isset($_GET['descargar'])?'attachment':'inline').'; filename="certificacion-firmada-'.$id.'.pdf"');echo $r['pdf'];exit;
     }
     if($_SERVER['REQUEST_METHOD']==='POST'){
         if(!$canDispatch||!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acción no autorizada');}
