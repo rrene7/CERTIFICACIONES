@@ -33,9 +33,9 @@ function cert_labor_history(PDO $pdo,int $employeeId): array {
 }
 
 /** Solo propone fechas cuando el motor y la baja registrada coinciden. */
-function cert_labor_inactive_dates(array $p,string $today): ?array {
+function cert_labor_inactive_dates(array $p,string $today,string $kind='police'): ?array {
     $h=$p['historial_laboral']??[];
-    if(($h['categoria']??null)!=='police'||(int)($p['is_inactive']??0)!==1||(int)($p['is_active']??0)!==0||(int)($p['is_vacant']??1)!==0)return null;
+    if(($h['categoria']??null)!==$kind||(int)($p['is_inactive']??0)!==1||(int)($p['is_active']??0)!==0||(int)($p['is_vacant']??1)!==0)return null;
     $periods=$p['medicion_servicio']['periods']??[];
     if(!$periods)return null;
     $first=reset($periods);$last=end($periods);
@@ -47,4 +47,20 @@ function cert_labor_inactive_dates(array $p,string $today): ?array {
     foreach($h['acciones']??[] as $a)if(($a['action_date']??'')>$end&&($a['action_date']??'')<=$today)return null;
     if(($matches[0]['codigo']??'')==='07'&&($p['fecha_jubilacion']??null)!==$end)return null;
     return ['desde'=>substr($start,8,2).'/'.substr($start,5,2).'/'.substr($start,0,4),'hasta'=>substr($end,8,2).'/'.substr($end,5,2).'/'.substr($end,0,4),'baja'=>$matches[0]];
+}
+
+/** Control de categoría y estado para los cuatro formatos laborales. */
+function cert_labor_category_valid(array $p,string $type): bool {
+    $expected=match($type){
+        'Policía activo'=>['police',true],
+        'Policía inactivo'=>['police',false],
+        'MNJ activo'=>['mnj',true],
+        'MNJ inactivo'=>['mnj',false],
+        default=>null
+    };
+    if(!$expected)return false;
+    if(cert_labor_kind($p['rank_group']??null)!==$expected[0]||(int)($p['is_vacant']??1)!==0)return false;
+    if(preg_match('/fallecid|difunt|q\\.?e\\.?p\\.?d/iu',(string)($p['estado_rrhh']??'')))return false;
+    return (int)($p['is_active']??-1)===($expected[1]?1:0)
+        &&(int)($p['is_inactive']??-1)===($expected[1]?0:1);
 }
