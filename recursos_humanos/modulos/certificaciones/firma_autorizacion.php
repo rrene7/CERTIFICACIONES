@@ -26,7 +26,7 @@ function cert_sign_test(mysqli $db,int $id,int $version,string $draftHash,string
         if(!$row)throw new DomainException('Configure su PIN personal.');
         $ok=cert_pin_verify_locked($db,$eid,$pin,$row);
         if($ok&&$emit){
-            if(!in_array($flow['tipo_certificacion'],['Policía activo','Policía inactivo'],true)||(int)$flow['revisor_id']<1||substr_count($draft['contenido'],'Firmante institucional pendiente de asignación.')!==1||cert_formato_pendiente($draft['contenido']))throw new DomainException('Documento no apto para emisión.');
+            if(!in_array($flow['tipo_certificacion'],['Policía activo','Policía inactivo','MNJ activo','MNJ inactivo'],true)||(int)$flow['revisor_id']<1||substr_count($draft['contenido'],'Firmante institucional pendiente de asignación.')!==1||cert_formato_pendiente($draft['contenido']))throw new DomainException('Documento no apto para emisión.');
             if(!preg_match('~^\[\[REF:[A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4}\]\]~',$draft['contenido']))throw new DomainException('Falta referencia de correspondencia.');
             $path=realpath(cert_sign_vault().DIRECTORY_SEPARATOR.$cfg['imagen']);
             if(!$path||!cert_sign_verify_file($cfg))throw new DomainException('Firma no disponible.');
