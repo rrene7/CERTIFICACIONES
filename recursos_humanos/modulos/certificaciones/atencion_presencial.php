@@ -40,8 +40,8 @@ function cert_presencial_select(PDO $pdo,string $where,array $params): array {
 function cert_presencial_search(PDO $pdo,string $term): array {
     $term=trim($term);
     if(mb_strlen($term)<3||mb_strlen($term)>100)return [];
-    if(ctype_digit($term))return cert_presencial_select($pdo,'e.legacy_position=? OR e.last_position_number=? OR e.document_number=?',[$term,$term,$term]);
-    return cert_presencial_select($pdo,"e.document_number=? OR CONCAT_WS(' ',e.first_name,e.last_name) LIKE ?",[$term,'%'.str_replace(['%','_'],['\\%','\\_'],$term).'%']);
+    // Identidad exacta: nunca interpretar una cédula numérica como posición.
+    return cert_presencial_select($pdo,'e.document_number=?',[$term]);
 }
 function cert_presencial_person(PDO $pdo,int $id): ?array {
     $rows=cert_presencial_select($pdo,'e.id=?',[$id]);$r=$rows[0]??null;
