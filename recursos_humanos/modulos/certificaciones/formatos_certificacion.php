@@ -44,7 +44,7 @@ CERTIFICA:
 
 Que {{nombre}}, con cédula No. {{cedula}}, exfuncionario(a), posición No. {{posicion}}, laboró como Miembro No Juramentado desde {{desde}} hasta {{hasta}}.
 
-Laboró {{tiempo_laborado}} de servicios en la institución.
+Laboró {{tiempo_laborado}} de servicios {{tipo_servicios}} en la institución.
 
 Para uso exclusivo: {{tipo_tramite}}.',
         'SIACAP' => 'El Director Nacional de Recursos Humanos de la Policía Nacional, a solicitud de parte interesada,
@@ -164,7 +164,7 @@ function cert_formato_inicial(string $tipo,?array $persona): ?string {
     $p=$persona??[];
     $data=['nombre'=>$p['nombre']??null,'cedula'=>$p['cedula']??null,'seguro_soc'=>$p['seguro_soc']??null,'rango'=>$p['rango']??null,'posicion'=>$p['posicion']??null,'dependencia'=>$p['dependencia']??null];
     foreach(['fecha_inicio','tiempo_laborado','tipo_servicios'] as $key)$data[$key]=$p[$key]??null;
-    if($tipo==='Policía inactivo'){$data['desde']=$p['fechas_baja']['desde']??$p['fecha_inicio']??null;$data['hasta']=$p['fechas_baja']['hasta']??null;}
+    if(in_array($tipo,['Policía inactivo','MNJ inactivo'],true)){$data['desde']=$p['fechas_baja']['desde']??$p['fecha_inicio']??null;$data['hasta']=$p['fechas_baja']['hasta']??null;}
     // No completar hasta con la fecha de jubilación sin verificar la baja efectiva.
     foreach($data as $key=>$value)if(is_scalar($value)&&trim((string)$value)!=='')$t=str_replace('{{'.$key.'}}',(string)$value,$t);
     return $t;
