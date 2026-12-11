@@ -87,14 +87,27 @@ if ($tab!=='mis') {
 include __DIR__.'/../../../header.php';
 ?>
 <style>
-.cert-panel{max-width:1240px;margin:auto;color:#25354a}.cert-panel .card{border:1px solid #dce4ed;border-radius:9px}.cert-panel .table{font-size:.86rem}.cert-panel .btn{font-size:.82rem}.cert-panel .nav-link{font-size:.88rem;padding:.5rem .8rem}.cert-panel .form-control,.cert-panel .form-select{font-size:.85rem}.cert-panel .table td{vertical-align:middle}.cert-panel details{min-width:170px}
+.cert-panel{max-width:1240px;margin:auto;color:#25354a}.cert-panel .card{border:1px solid #dce4ed;border-radius:9px}.cert-panel .table{font-size:.86rem}.cert-panel .btn{font-size:.82rem}.cert-panel .nav-link{font-size:.88rem;padding:.5rem .8rem}.cert-panel .form-control,.cert-panel .form-select{font-size:.85rem}.cert-panel .table td{vertical-align:middle}.cert-panel .cert-manage{background:#edf4ff;color:#174e97;border:1px solid #c8dbf8;white-space:nowrap}
 
 .cert-panel .cert-list{border-color:#cfd8e3;box-shadow:0 2px 5px rgba(0,0,0,.12);overflow:hidden}
 .cert-panel .cert-list-header{background:#0d6efd;color:#fff;padding:9px 13px;font-size:.9rem;font-weight:500;border-bottom:0;display:flex;align-items:center;justify-content:space-between;gap:8px}
 .cert-panel .cert-list-header .cert-count{font-size:.8rem;color:#fff}
 .cert-panel .cert-list .table thead th{background:#f8f9fa;color:#171717;font-weight:700;padding:8px 10px;white-space:nowrap;border-bottom:1px solid #d6dce3}
-.cert-panel .cert-list .table tbody td{padding:7px 10px;border-color:#d6dce3}
-.cert-panel .cert-list .table-striped{--bs-table-striped-bg:#f0f0f0;--bs-table-hover-bg:#e5efff}
+.cert-panel .cert-list .table tbody td{padding:10px 12px;border-color:#e4e9ef}
+.cert-panel .cert-list .table th:last-child,.cert-panel .cert-list .table td:last-child{white-space:nowrap}
+.cert-panel .cert-list .table td:nth-child(3){white-space:nowrap;font-variant-numeric:tabular-nums}
+.cert-panel .cert-list .table-striped{--bs-table-striped-bg:#f8fafc}
+.cert-manage-dialog{width:min(480px,calc(100% - 32px));border:1px solid #dce4ed;border-radius:12px;padding:0;color:#25354a;box-shadow:0 18px 60px #001c4030}
+.cert-manage-dialog::backdrop{background:#102b46a0}
+.cert-manage-dialog .manage-head{padding:18px 22px;border-bottom:1px solid #e5eaf0;display:flex;align-items:center;justify-content:space-between}
+.cert-manage-dialog .manage-body{padding:20px 22px}
+.cert-manage-dialog .manage-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.cert-manage-dialog .manage-person{background:#f5f8fc;border:1px solid #e5eaf0;border-radius:8px;padding:12px;margin-bottom:18px}
+.cert-manage-dialog .manage-secondary{border-top:1px solid #e5eaf0;margin-top:18px;padding-top:15px}
+.cert-manage-dialog label{font-size:.85rem;font-weight:600;margin-bottom:6px}
+.cert-manage-dialog .form-control,.cert-manage-dialog .form-select{font-size:.9rem}
+.cert-manage-dialog [hidden]{display:none!important}
+.cert-panel .cert-list .table-striped{--bs-table-striped-bg:#f8fafc;--bs-table-hover-bg:#e5efff}
 .cert-panel .cert-list .badge{font-size:.72rem;font-weight:700;text-transform:uppercase;padding:.35em .55em;white-space:nowrap}
 .cert-panel .cert-list .btn-sm{padding:4px 9px}
 .cert-panel .cert-list-footer{border-top:1px solid #e1e5ea;background:#fff;padding:9px 12px}
@@ -116,8 +129,7 @@ include __DIR__.'/../../../header.php';
 <?php if($tab==='recepcion'&&$stage==='pendiente'):?>
 <form method="post"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><button name="accion" value="recibir" class="btn btn-sm btn-primary">Recibir</button></form>
 <?php elseif(($tab==='recepcion'&&$stage==='recibida')||($tab==='supervisor'&&$stage==='asignada')):?>
-<details><summary class="small text-primary">Gestionar asignación</summary><form method="post" class="d-grid gap-1 mt-1"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><select name="destino" class="form-select form-select-sm" required><option value="">Analista</option><?php foreach($analistas as $a):?><option value="<?=(int)$a['employee_id']?>" <?=((int)$r['analista_id']===(int)$a['employee_id'])?'selected':''?>><?=cp_e($a['nombre'])?> · <?=cp_e($a['posicion'])?> (<?=(int)$a['carga']?>)</option><?php endforeach;?></select><input name="nota" class="form-control form-control-sm" maxlength="1000" placeholder="Observación" <?=$tab==='supervisor'?'required':''?>><button class="btn btn-sm btn-primary" name="accion" value="<?=$tab==='supervisor'?'reasignar':'asignar'?>"><?=$tab==='supervisor'?'Reasignar':'Asignar'?></button></form>
-<?php if($tab==='recepcion'):?><form method="post" class="d-grid gap-1 mt-2"><?=csrf_input()?><input type="hidden" name="id" value="<?=$id?>"><input name="nota" required maxlength="1000" class="form-control form-control-sm" placeholder="Motivo de devolución"><button name="accion" value="devolver_solicitud" class="btn btn-sm btn-outline-secondary">Devolver</button></form><?php endif;?></details>
+<button type="button" class="btn btn-sm cert-manage" data-cert-manage data-id="<?=$id?>" data-name="<?=cp_e($r['nombre'])?>" data-type="<?=cp_e($r['tipo_certificacion'])?>" data-analyst="<?=(int)$r['analista_id']?>"><i class="fa-solid fa-user-check me-1"></i><?=$tab==='supervisor'?'Reasignar':'Asignar'?></button>
 <?php elseif($tab==='analista'&&$stage==='asignada'):?><a class="btn btn-sm btn-primary" href="elaborar.php?id=<?=$id?>"><i class="fa-solid fa-file-pen me-1"></i> Elaborar</a>
 <?php elseif($tab==='revisor'&&$stage==='firmada'):?><a class="btn btn-sm btn-primary" href="despacho.php?id=<?=$id?>">Revisar y despachar</a>
 <?php elseif($tab==='revisor'&&$stage==='revision'):?><a class="btn btn-sm btn-outline-primary" href="elaborar.php?id=<?=$id?>">Revisar borrador</a>
@@ -129,4 +141,25 @@ include __DIR__.'/../../../header.php';
 </tbody></table></div>
 <div class="cert-list-footer d-flex justify-content-between align-items-center small"><span>Página <?=$page?> de <?=max(1,(int)ceil($total/$per))?></span><div class="d-flex gap-1"><?php foreach(['Anterior'=>max(1,$page-1),'Siguiente'=>min(max(1,(int)ceil($total/$per)),$page+1)] as $label=>$p):?><a class="btn btn-sm btn-outline-secondary" href="?<?=cp_e(http_build_query(['tab'=>$tab,'q'=>$q,'estado'=>$estado,'page'=>$p]))?>"><?=cp_e($label)?></a><?php endforeach;?></div></div></div></div>
 </div>
+<?php if(in_array($tab,['recepcion','supervisor'],true)):?>
+<dialog class="cert-manage-dialog" id="cert-manage-dialog" aria-labelledby="manage-title">
+<div class="manage-head"><h5 id="manage-title" class="mb-0" style="color:#003366"><?=$tab==='supervisor'?'Reasignar solicitud':'Asignar solicitud'?></h5><button type="button" class="btn-close" data-cert-close aria-label="Cerrar"></button></div>
+<div class="manage-body">
+<div class="manage-person"><small class="text-muted" id="manage-number"></small><div class="fw-semibold" id="manage-name"></div><small class="text-muted" id="manage-type"></small></div>
+<form method="post" id="manage-assign"><?=csrf_input()?><input type="hidden" name="id" value=""><label for="manage-analyst">Analista responsable</label><select name="destino" id="manage-analyst" class="form-select mb-3" required><option value="">Seleccione un analista</option><?php foreach($analistas as $a):?><option value="<?=(int)$a['employee_id']?>"><?=cp_e($a['nombre'])?> · <?=cp_e($a['posicion'])?> (<?=(int)$a['carga']?> pendientes)</option><?php endforeach;?></select>
+<?php if(!$analistas):?><p class="small text-warning">No hay analistas habilitados.</p><?php endif;?>
+<label for="manage-note">Observación <?=$tab==='supervisor'?'(obligatoria)':'(opcional)'?></label><textarea name="nota" id="manage-note" class="form-control" rows="2" maxlength="1000" <?=$tab==='supervisor'?'required':''?>></textarea>
+<div class="manage-foot"><button type="button" class="btn btn-sm btn-outline-secondary" data-cert-close>Cancelar</button><button class="btn btn-sm btn-primary" name="accion" value="<?=$tab==='supervisor'?'reasignar':'asignar'?>" <?=!$analistas?'disabled':''?>><?=$tab==='supervisor'?'Confirmar reasignación':'Confirmar asignación'?></button></div></form>
+<?php if($tab==='recepcion'):?><div class="manage-secondary"><button type="button" class="btn btn-sm btn-outline-secondary" id="manage-show-return" aria-expanded="false">Devolver solicitud</button><form method="post" id="manage-return" hidden class="mt-3"><?=csrf_input()?><input type="hidden" name="id" value=""><label for="manage-return-note">Motivo de devolución</label><textarea id="manage-return-note" name="nota" required maxlength="1000" rows="2" class="form-control"></textarea><div class="manage-foot"><button class="btn btn-sm btn-outline-danger" name="accion" value="devolver_solicitud">Confirmar devolución</button></div></form></div><?php endif;?>
+</div></dialog>
+<script>
+(()=>{const dialog=document.getElementById('cert-manage-dialog');if(!dialog)return;
+const assign=document.getElementById('manage-assign'),ret=document.getElementById('manage-return'),toggle=document.getElementById('manage-show-return');let opener=null;
+document.querySelectorAll('[data-cert-manage]').forEach(btn=>btn.addEventListener('click',()=>{opener=btn;assign.reset();assign.elements.id.value=btn.dataset.id;assign.elements.destino.value=btn.dataset.analyst||'';document.getElementById('manage-number').textContent='Solicitud N.º '+btn.dataset.id;document.getElementById('manage-name').textContent=btn.dataset.name;document.getElementById('manage-type').textContent=btn.dataset.type;if(ret){ret.reset();ret.elements.id.value=btn.dataset.id;ret.hidden=true;toggle.setAttribute('aria-expanded','false');}dialog.showModal();assign.elements.destino.focus();}));
+dialog.querySelectorAll('[data-cert-close]').forEach(btn=>btn.addEventListener('click',()=>dialog.close()));
+if(toggle)toggle.addEventListener('click',()=>{ret.hidden=!ret.hidden;toggle.setAttribute('aria-expanded',String(!ret.hidden));if(!ret.hidden)ret.elements.nota.focus();});
+dialog.addEventListener('close',()=>{if(opener)opener.focus();});
+})();
+</script>
+<?php endif;?>
 <?php include __DIR__.'/../../../footer.php';?>
