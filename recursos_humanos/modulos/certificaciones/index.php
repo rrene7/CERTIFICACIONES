@@ -52,11 +52,11 @@ include __DIR__ . '/../../../header.php';
 
       <?php if($presencialAllowed):?><div class="d-flex gap-2 mb-3"><a href="index.php" class="btn btn-sm <?=$modo==='personal'?'btn-primary':'btn-outline-primary'?>">Solicitud personal</a><a href="?modo=presencial" class="btn btn-sm <?=$modo==='presencial'?'btn-primary':'btn-outline-primary'?>">Atención presencial</a></div><?php endif;?>
       <?php if($modo==='presencial'):?>
-      <fieldset><legend>Buscar peticionario en RRHH2029</legend>
-      <form method="post" action="?modo=presencial" class="d-flex gap-2"><?=csrf_input()?><input name="buscar" class="form-control" maxlength="100" required placeholder="Posición actual, última posición, cédula o nombre" value="<?=htmlspecialchars($busqueda,ENT_QUOTES,'UTF-8')?>"><button class="btn btn-primary">Buscar</button></form>
+      <fieldset><legend>Buscar peticionario por cédula</legend>
+      <form method="post" action="?modo=presencial" class="d-flex gap-2"><?=csrf_input()?><input name="buscar" class="form-control" maxlength="100" required placeholder="Número de cédula tal como aparece en RRHH2029" value="<?=htmlspecialchars($busqueda,ENT_QUOTES,'UTF-8')?>"><button class="btn btn-primary">Buscar</button></form>
       <?php if($errorPresencial):?><p class="text-danger small mt-2"><?=htmlspecialchars($errorPresencial,ENT_QUOTES,'UTF-8')?></p><?php endif;?>
-      <?php foreach($resultados as $b):?><form method="post" action="?modo=presencial" class="d-flex align-items-center justify-content-between border-bottom py-2 small"><?=csrf_input()?><input type="hidden" name="beneficiario_id" value="<?=(int)$b['id']?>"><span><?=htmlspecialchars($b['nombre'].' · '.$b['posicion'].' · '.$b['cedula'].' · '.$b['estado_rrhh'],ENT_QUOTES,'UTF-8')?></span><button class="btn btn-sm btn-outline-primary">Seleccionar</button></form><?php endforeach;?>
-      <?php if($busqueda!==''&&!$resultados&&!$errorPresencial):?><p class="small text-muted mt-2">No se encontraron coincidencias.</p><?php endif;?>
+      <?php foreach($resultados as $b):?><form method="post" action="?modo=presencial" class="d-flex align-items-center justify-content-between border-bottom py-2 small"><?=csrf_input()?><input type="hidden" name="beneficiario_id" value="<?=(int)$b['id']?>"><span><?=htmlspecialchars($b['nombre'].' · Cédula: '.$b['cedula'].' · Posición registrada: '.$b['posicion'].' · '.$b['estado_rrhh'],ENT_QUOTES,'UTF-8')?></span><button class="btn btn-sm btn-outline-primary">Seleccionar</button></form><?php endforeach;?>
+      <?php if($busqueda!==''&&!$resultados&&!$errorPresencial):?><p class="small text-muted mt-2">No se encontró esa cédula en RRHH2029. Verifique el número y los guiones.</p><?php endif;?>
       </fieldset><?php endif;?>
       <form action="generar_pdf.php" method="POST" enctype="multipart/form-data" class="needs-validation" novalidate>
         <?php echo csrf_input(); ?><input type="hidden" name="modo" value="<?=htmlspecialchars($modo,ENT_QUOTES,'UTF-8')?>"><?php if($modo==='presencial'):?><input type="hidden" name="beneficiario_id" value="<?=(int)($peticionario['id']??0)?>"><?php endif;?>
