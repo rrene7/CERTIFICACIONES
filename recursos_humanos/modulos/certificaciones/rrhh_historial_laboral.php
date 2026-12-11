@@ -24,10 +24,27 @@ function cert_labor_history(PDO $pdo,int $employeeId): array {
         $q->execute([$employeeId]);$result['periodos']=$q->fetchAll(PDO::FETCH_ASSOC);
     }catch(PDOException $e){$result['advertencias'][]='Consulta de períodos laborales no disponible.';}
     try{
-        $q=$pdo->prepare("SELECT a.id,a.action_date,t.legacy_code AS codigo,t.name AS accion FROM employee_actions a JOIN action_types t ON t.id=a.action_type_id WHERE a.employee_id=? AND a.deleted_at IS NULL AND (t.legacy_code IN ('01','65','07','08','41','43','47','48','58','92','63','39','62','11','42')) ORDER BY a.action_date DESC,a.id DESC LIMIT 100");
+        $q=$pdo->prepare("SELECT a.id,a.action_date,t.legacy_code AS codigo,t.name AS accion,t.is_deactivation FROM employee_actions a JOIN action_types t ON t.id=a.action_type_id WHERE a.employee_id=? AND a.deleted_at IS NULL AND (t.legacy_code IN ('01','65','07','08','41','43','47','48','58','92','63','39','62','11','42')) ORDER BY a.action_date DESC,a.id DESC LIMIT 100");
         $q->execute([$employeeId]);$result['acciones']=$q->fetchAll(PDO::FETCH_ASSOC);
     }catch(PDOException $e){$result['advertencias'][]='Consulta de acciones laborales no disponible.';}
     if(!$result['categoria'])$result['advertencias'][]='Clasificación laboral pendiente de verificación.';
     if(!$result['periodos'])$result['advertencias'][]='Sin períodos laborales registrados o accesibles; revisar historial.';
     return $result;
+}
+
+/** Solo propone fechas cuando el motor y la baja registrada coinciden. */
+function cert_labor_inactive_dates(array $p,string $today): ?array {
+    $h=$p['historial_laboral']??[];
+    if(($h['categoria']??null)!=='police'||(int)($p['is_inactive']??0)!==1||(int)($p['is_active']??0)!==0||(int)($p['is_vacant']??1)!==0)return null;
+    $periods=$p['medicion_servicio']['periods']??[];
+    if(!$periods)return null;
+    $first=reset($periods);$last=end($periods);
+    $start=cert_labor_date($first['start_date']??null);$end=cert_labor_date($last['end_date']??null);
+    if(!$start||!$end||$start>$end||$end>$today||($h['fecha_estado']??null)!==$end)return null;
+    $matches=array_values(array_filter($h['acciones']??[],static fn(array $a):bool=>($a['action_date']??null)===$end&&(int)($a['is_deactivation']??0)===1));
+    if(count($matches)!==1)return null;
+    if(!empty($last['source_action_id'])&&(int)$last['source_action_id']!==(int)$matches[0]['id'])return null;
+    foreach($h['acciones']??[] as $a)if(($a['action_date']??'')>$end&&($a['action_date']??'')<=$today)return null;
+    if(($matches[0]['codigo']??'')==='07'&&($p['fecha_jubilacion']??null)!==$end)return null;
+    return ['desde'=>substr($start,8,2).'/'.substr($start,5,2).'/'.substr($start,0,4),'hasta'=>substr($end,8,2).'/'.substr($end,5,2).'/'.substr($end,0,4),'baja'=>$matches[0]];
 }
