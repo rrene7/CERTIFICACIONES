@@ -51,7 +51,7 @@ Para uso exclusivo: {{tipo_tramite}}.',
 
 CERTIFICA:
 
-Que {{nombre}}, con cédula No. {{cedula}}, seguro social No. {{seguro_soc}}, jubilado(a), con el rango de {{rango}}, posición No. {{posicion}}, laboró en esta institución desde {{desde}} hasta {{hasta}}.
+Que {{nombre}}, con cédula de identidad personal No. {{cedula}}, seguro social No. {{seguro_soc}}, {{jubilado}}, con el rango de {{rango}}, posición No. {{posicion}}, laboró en esta institución desde {{desde}} hasta {{hasta}}.
 
 Laboró {{tiempo_laborado}} de servicios {{tipo_servicios}} en la institución.
 
@@ -164,7 +164,8 @@ function cert_formato_inicial(string $tipo,?array $persona): ?string {
     $p=$persona??[];
     $data=['nombre'=>$p['nombre']??null,'cedula'=>$p['cedula']??null,'seguro_soc'=>$p['seguro_soc']??null,'rango'=>$p['rango']??null,'posicion'=>$p['posicion']??null,'dependencia'=>$p['dependencia']??null];
     foreach(['fecha_inicio','tiempo_laborado','tipo_servicios'] as $key)$data[$key]=$p[$key]??null;
-    if(in_array($tipo,['Policía inactivo','MNJ inactivo'],true)){$data['desde']=$p['fechas_baja']['desde']??$p['fecha_inicio']??null;$data['hasta']=$p['fechas_baja']['hasta']??null;}
+    if(in_array($tipo,['Policía inactivo','MNJ inactivo','SIACAP'],true)){$data['desde']=$p['fechas_baja']['desde']??$p['fecha_inicio']??null;$data['hasta']=$p['fechas_baja']['hasta']??null;}
+    if($tipo==='SIACAP'){$data['jubilado']=$p['siacap_jubilado']??null;}
     // No completar hasta con la fecha de jubilación sin verificar la baja efectiva.
     foreach($data as $key=>$value)if(is_scalar($value)&&trim((string)$value)!=='')$t=str_replace('{{'.$key.'}}',(string)$value,$t);
     return $t;
