@@ -33,17 +33,19 @@ function cert_labor_history(PDO $pdo,int $employeeId): array {
 }
 
 /** Solo propone fechas cuando el motor y la baja registrada coinciden. */
-function cert_labor_inactive_dates(array $p,string $today,string $kind='police'): ?array {
+function cert_labor_inactive_dates(array $p,string $today,string $kind='police',?array $confirmed=null): ?array {
     $h=$p['historial_laboral']??[];
     if(($h['categoria']??null)!==$kind||(int)($p['is_inactive']??0)!==1||(int)($p['is_active']??0)!==0||(int)($p['is_vacant']??1)!==0)return null;
     $periods=$p['medicion_servicio']['periods']??[];
     if(!$periods)return null;
     $first=reset($periods);$last=end($periods);
     $start=cert_labor_date($first['start_date']??null);$end=cert_labor_date($last['end_date']??null);
-    if(!$start||!$end||$start>$end||$end>$today||($h['fecha_estado']??null)!==$end)return null;
+    if(!$start||!$end||$start>$end||$end>$today)return null;
     $matches=array_values(array_filter($h['acciones']??[],static fn(array $a):bool=>($a['action_date']??null)===$end&&(int)($a['is_deactivation']??0)===1));
     if(count($matches)!==1)return null;
+    if(($h['fecha_estado']??null)!==$end && (!$confirmed || (int)$confirmed['accion_id']!==(int)$matches[0]['id'] || $confirmed['fecha_baja']!==$end || $confirmed['fecha_estado']!==($h['fecha_estado']??null)))return null;
     if(!empty($last['source_action_id'])&&(int)$last['source_action_id']!==(int)$matches[0]['id'])return null;
+    foreach($periods as $period){if(!cert_labor_date($period['start_date']??null)||!cert_labor_date($period['end_date']??null)||$period['start_date']>$period['end_date']||$period['end_date']>$end)return null;}
     foreach($h['acciones']??[] as $a)if(($a['action_date']??'')>$end&&($a['action_date']??'')<=$today)return null;
     if(($matches[0]['codigo']??'')==='07'&&($p['fecha_jubilacion']??null)!==$end)return null;
     return ['desde'=>substr($start,8,2).'/'.substr($start,5,2).'/'.substr($start,0,4),'hasta'=>substr($end,8,2).'/'.substr($end,5,2).'/'.substr($end,0,4),'baja'=>$matches[0]];
