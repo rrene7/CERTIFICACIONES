@@ -1,0 +1,69 @@
+<?php
+declare(strict_types=1);
+
+/** El detalle proviene del respaldo de Planillas, nunca del salario actual extrapolado. */
+function cert_payroll_columns(): array {
+    return ['Mes','Año','Salario mensual','Sobresueldo antigüedad','Retroactivo sobresueldo','Ascenso al rango','Retroactivo ascenso','Título universitario','Retroactivo título','Total salario','Gasto representación','Planilla adicional'];
+}
+function cert_payroll_extract(?string $body): ?array {
+    if(!$body||!preg_match('/^\[\[PLANILLA:(.*)\]\]$/m',$body,$m))return null;
+    $data=json_decode($m[1],true);
+    return is_array($data)?$data:null;
+}
+function cert_payroll_clean(string $raw): array {
+    $p=json_decode($raw,true);
+    if(!is_array($p))throw new DomainException('Complete el detalle de Planillas.');
+    $out=[];
+    foreach(['planilla'=>40,'salario_texto'=>180,'respaldo'=>180,'observaciones'=>800,'iniciales'=>40] as $key=>$max){
+        $v=$p[$key]??'';
+        if(!is_string($v)||mb_strlen($v)>$max||preg_match('/[{}\[\]\x00-\x08\x0B\x0C\x0E-\x1F]/u',$v)||($key!=='observaciones'&&preg_match('/[\r\n]/',$v)))throw new DomainException('Revise '.$key.'.');
+        $out[$key]=trim($v);
+    }
+    foreach(['planilla','salario_texto','respaldo','iniciales'] as $k)if($out[$k]==='')throw new DomainException('Complete '.$k.'.');
+    $rows=$p['rows']??null;
+    if(!is_array($rows)||count($rows)<1||count($rows)>12)throw new DomainException('Registre de 1 a 12 meses.');
+    $out['rows']=[];$last=null;
+    foreach($rows as $row){
+        if(!is_array($row)||count($row)!==12||array_keys($row)!==range(0,11))throw new DomainException('Cada fila requiere las 12 columnas.');
+        foreach($row as $v)if(!is_string($v))throw new DomainException('Formato de fila inválido.');
+        if(!preg_match('/^(0[1-9]|1[0-2])$/D',$row[0])||!preg_match('/^(19[0-9]{2}|20[0-9]{2})$/D',$row[1]))throw new DomainException('Mes o año inválido.');
+        $month=$row[1].'-'.$row[0];
+        if($month>(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m'))throw new DomainException('No se certifican meses futuros.');
+        if($last!==null&&(new DateTimeImmutable($last.'-01'))->modify('+1 month')->format('Y-m')!==$month)throw new DomainException('Ordene los meses consecutivos sin duplicados.');
+        $last=$month;
+        for($i=2;$i<12;$i++){
+            $v=trim($row[$i]);
+            if(!preg_match('/^-?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,2})?$/D',$v))throw new DomainException('Complete todos los importes, incluido cero cuando corresponda.');
+            $row[$i]=number_format((float)$v,2,'.','');
+        }
+        $out['rows'][]=$row;
+    }
+    return $out;
+}
+function cert_payroll_body(array $person,array $data): string {
+    foreach(['nombre','cedula','seguro_soc','rango','posicion','salario_actual'] as $k)if(!isset($person[$k])||trim((string)$person[$k])==='')throw new DomainException('Dato RRHH pendiente: '.$k);
+    if(!is_numeric($person['salario_actual'])||(float)$person['salario_actual']<0)throw new DomainException('Salario actual no disponible.');
+    $rows=$data['rows'];$first=reset($rows);$last=end($rows);
+    $period=$first[0].'/'.$first[1].' hasta '.$last[0].'/'.$last[1];
+    $salary=number_format((float)$person['salario_actual'],2,'.',',');
+    $json=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+    return "A QUIEN CONCIERNE:\n\nEl suscrito Director Nacional de Recursos Humanos de la Policía Nacional, a solicitud de la Caja de Seguro Social,\n\nCERTIFICA:\n\nQue ".$person['nombre'].", con cédula de identidad personal No. ".$person['cedula'].", Seguro Social No. ".$person['seguro_soc'].", ".$person['rango'].", posición No. ".$person['posicion'].", planilla No. ".$data['planilla'].", actualmente registra un salario mensual de B/. ".$salary." (".$data['salario_texto'].").\n\nDurante el período ".$period.", devengó salario de la siguiente manera:\n\n[[PLANILLA:".$json."]]\n\n".($data['observaciones']!==''?"Observaciones: ".$data['observaciones']."\n\n":'')."Atentamente,\n\nFirmante institucional pendiente de asignación.\n\nIniciales de control: ".$data['iniciales'];
+}
+function cert_payroll_pdf_table($p,array $rows): void {
+    $widths=[9,12,17,18,18,15,18,17,18,19,17,17];
+    $headers=["Mes","Año","Salario\nmensual","Sobresueldo\nantigüedad","Retroactivo\nsobresueldo","Ascenso\nrango","Retroactivo\nascenso","Título\nuniversitario","Retroactivo\ntítulo","Total\nsalario","Gasto\nrepresent.","Planilla\nadicional"];
+    $header=function()use($p,$widths,$headers){
+        $p->SetFont('Arial','B',6);$p->SetFillColor(235,239,245);
+        $x=$p->GetX();$y=$p->GetY();
+        foreach($headers as $i=>$h){$p->SetXY($x,$y);$p->MultiCell($widths[$i],4,cert_master_text($h),1,'C',true);$x+=$widths[$i];}
+        $p->SetXY(10,$y+8);$p->SetFont('Arial','',6.3);
+    };
+    if($p->GetY()+15>244)$p->AddPage();
+    $header();
+    foreach($rows as $row){
+        if($p->GetY()+6>244){$p->AddPage();$header();}
+        foreach($row as $i=>$v)$p->Cell($widths[$i],6,cert_master_text($v),1,0,$i<2?'C':'R');
+        $p->Ln(6);
+    }
+    $p->Ln(4);
+}
