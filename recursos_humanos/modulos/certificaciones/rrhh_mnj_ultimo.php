@@ -31,7 +31,7 @@ function cert_labor_snapshot_reference(PDO $pdo,int $eid): ?array {
 }
 
 /** Constancia del último nombramiento registrado, no cálculo de servicio efectivo. */
-function cert_mnj_ultimo(PDO $pdo,int $eid,array $p,string $tipo,string $today): ?array {
+function cert_mnj_ultimo(PDO $pdo,int $eid,array $p,string $tipo,string $today,?array $confirmed=null): ?array {
     if(!in_array($tipo,['MNJ activo','MNJ inactivo'],true)||!cert_labor_category_valid($p,$tipo))return null;
     $q=$pdo->prepare("SELECT migration_review_notes,status_date,official_retirement_date FROM employees WHERE id=?");
     $q->execute([$eid]);$e=$q->fetch();
@@ -63,7 +63,8 @@ function cert_mnj_ultimo(PDO $pdo,int $eid,array $p,string $tipo,string $today):
     if($tipo==='MNJ inactivo'){
         if(count($closing)!==1)return null;
         $end=cert_labor_date($closing[0]['action_date']);
-        if(!$end||$end!==cert_labor_date($e['status_date']))return null;
+        if(!$end||$end<$start||$end>$today)return null;
+        if($end!==cert_labor_date($e['status_date'])&&(!$confirmed||(int)$confirmed['accion_id']!==(int)$closing[0]['id']||$confirmed['fecha_baja']!==$end||$confirmed['fecha_estado']!==cert_labor_date($e['status_date'])))return null;
         if($closing[0]['codigo']==='07'&&$end!==$e['official_retirement_date'])return null;
         if($period&&($period['end_date']!==$end||(!empty($period['separation_action_id'])&&(int)$period['separation_action_id']!==(int)$closing[0]['id'])))return null;
     }elseif($closing||($period&&!empty($period['end_date']))||(!empty($e['official_retirement_date'])&&$e['official_retirement_date']<=$today&&$e['official_retirement_date']>=$start))return null;
