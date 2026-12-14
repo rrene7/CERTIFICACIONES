@@ -41,11 +41,12 @@ try {
  $canSign=$r&&$r['estado']==='pendiente'&&$r['etapa']==='firma'&&cert_actor_has($actor,'firmante')&&(int)$r['firmante_id']===$eid;
  if(!$canEdit&&!$canReview&&!$canSign){http_response_code(403);exit('Solicitud no autorizada');}
  $datosSolicitud=cert_solicitud_datos_get($conn,$id);
- $inactive=in_array($r['tipo_certificacion'],['Policía inactivo','MNJ inactivo'],true);
- $structured=in_array($r['tipo_certificacion'],['Policía activo','Policía inactivo','MNJ activo','MNJ inactivo'],true);
+ $siacap=$r['tipo_certificacion']==='SIACAP';
+ $inactive=$siacap||in_array($r['tipo_certificacion'],['Policía inactivo','MNJ inactivo'],true);
+ $structured=$siacap||in_array($r['tipo_certificacion'],['Policía activo','Policía inactivo','MNJ activo','MNJ inactivo'],true);
  $isMnj=in_array($r['tipo_certificacion'],['MNJ activo','MNJ inactivo'],true);
  $ultimo=false;$narrativa=false;
- if($structured){
+ if($structured&&!$siacap){
     $conn->query("CREATE TABLE IF NOT EXISTS cert_mnj_alcance (solicitud_id BIGINT UNSIGNED PRIMARY KEY,alcance ENUM('completo','ultimo') NOT NULL,actor_id BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $conn->query("CREATE TABLE IF NOT EXISTS cert_validacion_datos (solicitud_id BIGINT UNSIGNED PRIMARY KEY,version INT UNSIGNED NOT NULL,datos_json TEXT NOT NULL,hash_datos CHAR(64) NOT NULL,analista_id BIGINT UNSIGNED NOT NULL,fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $conn->query("CREATE TABLE IF NOT EXISTS cert_labor_alcance (solicitud_id BIGINT UNSIGNED PRIMARY KEY,alcance VARCHAR(20) NOT NULL,actor_id BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
@@ -100,7 +101,7 @@ try {
           }catch(Throwable $ex){$persona['historial_laboral']=['advertencias'=>['Historial no disponible con la conexión de consulta.']];error_log('Certificaciones: historial laboral no disponible');}
 
       }
-      if($inactive&&!$narrativa&&$presencial&&cert_labor_category_valid($persona,$r['tipo_certificacion'])){
+      if($inactive&&!$narrativa&&$presencial&&cert_labor_category_valid($persona,$siacap? (cert_labor_kind($persona['rank_group']??null)==='mnj'?'MNJ inactivo':'Policía inactivo'):$r['tipo_certificacion'])){
           $todayB=(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d');
           $stateDate=$persona['historial_laboral']['fecha_estado']??null;
           // La última separación registrada prevalece sobre la fecha administrativa del estado.
@@ -134,7 +135,7 @@ try {
     $r['persona']=$persona;
  }
  if($persona&&$inactive&&!$ultimo&&!$narrativa){
-    $persona['fechas_baja']=cert_labor_inactive_dates($persona,(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d'),$r['tipo_certificacion']==='MNJ inactivo'?'mnj':'police',$bajaConfirmada);
+    $persona['fechas_baja']=cert_labor_inactive_dates($persona,(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d'),($r['tipo_certificacion']==='MNJ inactivo'||($siacap&&cert_labor_kind($persona['rank_group']??null)==='mnj'))?'mnj':'police',$bajaConfirmada);
     $r['persona']=$persona;
  }
 
@@ -162,14 +163,26 @@ try {
     if(empty($persona['fechas_baja']))unset($persona['tiempo_laborado'],$persona['tipo_servicios']);
     $r['persona']=$persona;
  }
+ if($siacap&&$persona){
+    $baja=$persona['fechas_baja']['baja']??[];
+    $sex=mb_strtolower(trim((string)($persona['sex']??'')),'UTF-8');
+    $retired=($baja['codigo']??null)==='07'&&cert_labor_date($persona['fecha_jubilacion']??null)===($baja['action_date']??null)&&!empty($persona['fecha_jubilacion']);
+    if($retired){
+        if(in_array($sex,['m','masculino','hombre'],true))$persona['siacap_jubilado']='jubilado';
+        elseif(in_array($sex,['f','femenino','mujer'],true))$persona['siacap_jubilado']='jubilada';
+        else $persona['siacap_jubilado']='jubilado(a)';
+    }else{unset($persona['fechas_baja'],$persona['fecha_inicio'],$persona['tiempo_laborado'],$persona['tipo_servicios']);}
+    $r['persona']=$persona;
+ }
  $initial=$narrativa?cert_labor_narrative_text($persona??[],$persona['narrativa_laboral']??null):($ultimo?cert_mnj_ultimo_texto($persona??[],$persona['ultimo_nombramiento']??null):cert_formato_inicial($r['tipo_certificacion'],$persona));
  $today=(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d');
  $cutoff=$narrativa?(string)($persona['narrativa_laboral']['corte']??''):($ultimo?(string)($persona['ultimo_nombramiento']['corte']??''):substr((string)($persona['medicion_servicio']['calculated_at']??''),0,10));
  $stale=$cutoff!==$today;
- $medicionValida=cert_labor_date($cutoff)!==null&&$cutoff<=$today&&!empty($persona['tiempo_laborado'])&&!empty($persona['tipo_servicios'])&&(!$inactive||($presencial&&!empty($persona['fechas_baja'])))&&cert_labor_category_valid($persona??[],$r['tipo_certificacion']);
+ $medicionValida=cert_labor_date($cutoff)!==null&&$cutoff<=$today&&!empty($persona['tiempo_laborado'])&&!empty($persona['tipo_servicios'])&&(!$inactive||($presencial&&!empty($persona['fechas_baja'])))&&cert_labor_category_valid($persona??[],$siacap?(cert_labor_kind($persona['rank_group']??null)==='mnj'?'MNJ inactivo':'Policía inactivo'):$r['tipo_certificacion']);
+ if($siacap)$medicionValida=$medicionValida&&!empty($persona['siacap_jubilado'])&&!empty($persona['seguro_soc']);
  if($ultimo)$medicionValida=!empty($persona['ultimo_nombramiento'])&&(!$inactive||$presencial)&&cert_labor_category_valid($persona??[],$r['tipo_certificacion']);
  if($narrativa)$medicionValida=!empty($persona['narrativa_laboral'])&&(!$inactive||$presencial)&&cert_labor_category_valid($persona??[],$r['tipo_certificacion']);
- if($structured&&$initial!==null&&!$ultimo&&!$narrativa){
+ if($structured&&$initial!==null&&!$ultimo&&!$narrativa&&!$siacap){
     $sex=mb_strtolower(trim((string)($persona['sex']??'')),'UTF-8');
     if(in_array($sex,['m','masculino','hombre'],true))$initial=str_replace('funcionario(a) activo(a)','funcionario activo',$initial);
     elseif(in_array($sex,['f','femenino','mujer'],true))$initial=str_replace('funcionario(a) activo(a)','funcionaria activa',$initial);
@@ -179,7 +192,7 @@ try {
     }
     if($cutoff!=='')$initial=str_replace(' en la institución.',' en la institución, según cálculo de RRHH al '.substr($cutoff,8,2).'/'.substr($cutoff,5,2).'/'.substr($cutoff,0,4).'.',$initial);
  }
- $build=function(array $post)use($structured,$initial,$today): string {
+ $build=function(array $post)use($structured,$initial,$today,$siacap): string {
     $ref=strtoupper(trim((string)($post['referencia']??'')));
     if($ref!==''&&(!preg_match('~^[A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4}$~D',$ref)||substr($ref,-4)!==substr($today,0,4)))throw new DomainException('Referencia inválida. Use DIRECCION/DEP-006/AÑO actual.');
     $prefix=$ref!==''?'[[REF:'.$ref."]]\n\n":'';
@@ -188,7 +201,7 @@ try {
         if(str_starts_with($content,'[[REF:'))throw new DomainException('Use el campo de referencia de correspondencia.');
         return $prefix.$content;
     }
-    $reason=trim((string)($post['motivo']??''));
+    $reason=$siacap?'SIACAP':trim((string)($post['motivo']??''));
     $initials=trim((string)($post['iniciales']??''));
     if(mb_strlen($reason)>300||preg_match('/[\r\n{}]/u',$reason)||mb_strlen($initials)>40||!preg_match('~^[\p{L}/ .-]*$~u',$initials))throw new DomainException('Revise el motivo y las iniciales.');
     $body=str_replace('{{tipo_tramite}}',$reason!==''?$reason:'{{tipo_tramite}}',(string)$initial);
@@ -390,12 +403,12 @@ include __DIR__.'/../../../header.php';
 <button name="accion" value="corregir" class="btn btn-sm btn-outline-secondary w-100">Devolver al analista</button></form>
 <?php else:?><p class="small text-muted">No existe un borrador guardado.</p><?php endif;?>
 <?php else:?><p class="small text-muted">Hoja institucional común. <?php if($initial!==null):?>Formato preliminar cargado automáticamente. Los campos entre dobles llaves requieren información verificada antes de enviar.<?php else:?>Formato específico pendiente de recepción.<?php endif;?> El PDF no tiene validez oficial.</p>
-<?php if($structured&&$canEdit):?><form method="post" class="border rounded p-2 mb-3"><?=csrf_input()?><label class="form-label small fw-semibold">Alcance de certificación laboral</label><div class="d-flex gap-2"><select class="form-select form-select-sm" name="alcance"><option value="completo" <?=(!$ultimo&&!$narrativa)?'selected':''?>>Historial laboral completo</option><?php if($isMnj):?><option value="ultimo" <?=$ultimo?'selected':''?>>Último nombramiento (intervalo calendario)</option><?php endif;?><option value="narrativa" <?=$narrativa?'selected':''?>>Historial laboral narrativo</option></select><button class="btn btn-sm btn-outline-primary" name="accion" value="cambiar_alcance">Aplicar</button></div><small class="text-muted">Al cambiar la modalidad, vuelva a validar y guardar el borrador.</small></form><?php endif;?>
+<?php if($structured&&$canEdit&&!$siacap):?><form method="post" class="border rounded p-2 mb-3"><?=csrf_input()?><label class="form-label small fw-semibold">Alcance de certificación laboral</label><div class="d-flex gap-2"><select class="form-select form-select-sm" name="alcance"><option value="completo" <?=(!$ultimo&&!$narrativa)?'selected':''?>>Historial laboral completo</option><?php if($isMnj):?><option value="ultimo" <?=$ultimo?'selected':''?>>Último nombramiento (intervalo calendario)</option><?php endif;?><option value="narrativa" <?=$narrativa?'selected':''?>>Historial laboral narrativo</option></select><button class="btn btn-sm btn-outline-primary" name="accion" value="cambiar_alcance">Aplicar</button></div><small class="text-muted">Al cambiar la modalidad, vuelva a validar y guardar el borrador.</small></form><?php endif;?>
 <?php if($narrativa):?><div class="alert <?=$medicionValida?'alert-info':'alert-warning'?> small"><?=$medicionValida?'Narrativa de acciones registradas. Verifique todos los actos y su respaldo antes de validar.':'No se pudo corroborar la trayectoria documental.'?></div><?php endif;?><?php if($ultimo):?><div class="alert <?=$medicionValida?'alert-info':'alert-warning'?> small">Último nombramiento: <?=$medicionValida?'fechas registradas verificadas. No certifica tiempo efectivo ni continuidad.':'No se pudo corroborar el último nombramiento.'?><?php if(!empty($persona['ultimo_nombramiento'])):?> Inicio: <?=el_e(cert_mnj_fecha($persona['ultimo_nombramiento']['inicio']))?>.<?php endif;?></div><?php endif;?>
 <?php if($bajaCandidata):?><div class="small text-muted mb-2">Salida según acción RRHH: <strong><?=el_e(cert_mnj_fecha($bajaCandidata['fecha_baja']))?></strong> · <?=el_e($bajaCandidata['accion'])?>.<?php if($bajaCandidata['fecha_estado']!==$bajaCandidata['fecha_baja']):?> Fecha administrativa: <?=el_e($bajaCandidata['fecha_estado']??'No registrada')?>.<?php endif;?></div><?php endif;?>
 <form method="post" id="cert-editor"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><input type="hidden" name="hash_datos" value="<?=el_e($snapshot)?>"><?php if($canEdit):?><div class="form-check mb-3"><input type="checkbox" class="form-check-input" name="validado" id="cert-validado" value="1" <?=$validated?'checked':''?> <?=$persona?'':'disabled'?>><label class="form-check-label small" for="cert-validado">He verificado los datos de RRHH2029 y el respaldo del documento.</label></div><?php endif;?><?php if($canEdit):?><label class="form-label small">Referencia de correspondencia (propuesta)</label><input name="referencia" class="form-control form-control-sm mb-2" maxlength="57" value="<?=el_e($reference)?>" placeholder="DIREH/DEP-006/<?=el_e(substr($today,0,4))?>" style="text-transform:uppercase"><small class="text-muted d-block mb-2">Dirección / Departamento - número / año. Su asignación oficial requiere control de correspondencia.</small><?php endif;?><?php if($structured&&$canEdit):?>
 <?php if($stale):?><div class="alert alert-warning small py-2">No se pudo obtener el cálculo vigente de RRHH2029. No se permite enviar a revisión hasta resolverlo.</div><?php endif;?>
-<label class="form-label small">Motivo del trámite</label><input name="motivo" class="form-control form-control-sm mb-2" maxlength="300" value="<?=el_e($motivo)?>" placeholder="Transcribir de la solicitud original">
+<?php if($siacap):?><input type="hidden" name="motivo" value="SIACAP"><p class="small">Uso exclusivo: <strong>SIACAP</strong></p><?php else:?><label class="form-label small">Motivo del trámite</label><input name="motivo" class="form-control form-control-sm mb-2" maxlength="300" value="<?=el_e($motivo)?>" placeholder="Transcribir de la solicitud original"><?php endif;?>
 <label class="form-label small">Iniciales de control</label><input name="iniciales" class="form-control form-control-sm mb-2" maxlength="40" value="<?=el_e($iniciales)?>" placeholder="Iniciales autorizadas">
 <small class="text-muted">Los datos de RRHH son de solo lectura. El firmante se asignará en la etapa correspondiente.</small>
 <input type="hidden" name="contenido" value="">
@@ -427,7 +440,7 @@ include __DIR__.'/../../../header.php';
  const corte=form.elements.aceptar_corte;
  const reviewer=form.elements.revisor;
  const requirements=()=>!ready||!validated||!checked.checked||saved===null||!same()||!reviewer.value||(structured&&(!medicionValida||!form.elements.motivo.value.trim()||!form.elements.iniciales.value.trim()||!form.elements.referencia.value.trim()||stale));
- const savedFields=<?=json_encode([$motivo,$iniciales],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
+ const savedFields=<?=json_encode([$siacap?'SIACAP':$motivo,$iniciales],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
  const savedReference=<?=json_encode($savedReference,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
  const saved=<?=json_encode($savedContent,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
  const endpoint=new URL(location.pathname,location.origin);
