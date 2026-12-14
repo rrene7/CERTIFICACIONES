@@ -42,6 +42,7 @@ try {
  if(!$canEdit&&!$canReview&&!$canSign){http_response_code(403);exit('Solicitud no autorizada');}
  $datosSolicitud=cert_solicitud_datos_get($conn,$id);
  $siacap=$r['tipo_certificacion']==='SIACAP';
+ $payroll=$r['tipo_certificacion']==='Desglose salarial';
  $inactive=$siacap||in_array($r['tipo_certificacion'],['Policía inactivo','MNJ inactivo'],true);
  $structured=$siacap||in_array($r['tipo_certificacion'],['Policía activo','Policía inactivo','MNJ activo','MNJ inactivo'],true);
  $isMnj=in_array($r['tipo_certificacion'],['MNJ activo','MNJ inactivo'],true);
@@ -80,7 +81,7 @@ try {
  // No deducir identidad del solicitante a partir de una posición histórica sin vinculación estable.
  if($presencial){$link=['employee_id'=>(int)$presencial['beneficiario_id']];}else{$s=$conn->prepare('SELECT employee_id FROM cert_identidades WHERE usuario_id=?');$owner=(int)$r['usuario_id'];$s->bind_param('i',$owner);$s->execute();$link=$s->get_result()->fetch_assoc();$s->close();}
  if($link){
-   $pdo=cert_directory_db();$q=$pdo->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango,r.rank_group,s.name AS estado_rrhh,s.is_active,s.is_inactive,s.is_vacant,e.document_number cedula,e.social_security seguro_soc,e.sex,e.hire_date,e.rehire_date,e.recognized_service_start_date,e.current_moi_unit_id FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id LEFT JOIN statuses s ON s.id=e.status_id WHERE e.id=? AND e.is_position_placeholder=0");
+   $pdo=cert_directory_db();$q=$pdo->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango,r.rank_group,s.name AS estado_rrhh,s.is_active,s.is_inactive,s.is_vacant,e.document_number cedula,e.social_security seguro_soc,e.sex,e.hire_date,e.rehire_date,e.recognized_service_start_date,e.current_moi_unit_id".($payroll?',e.salary AS salario_actual':'')." FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id LEFT JOIN statuses s ON s.id=e.status_id WHERE e.id=? AND e.is_position_placeholder=0");
    $q->execute([$link['employee_id']]);$persona=$q->fetch();
    if($persona){
       $persona['dependencia']=cert_rrhh_dependencia($pdo,(int)$persona['current_moi_unit_id']);
@@ -116,7 +117,7 @@ try {
       }
       // El motor institucional calcula en memoria; no se actualizan tablas de RRHH.
       try {
-          $service=($ultimo||$narrativa)?null:cert_rrhh_calculo_vigente($pdo,(int)$link['employee_id']);
+          $service=($ultimo||$narrativa||$payroll)?null:cert_rrhh_calculo_vigente($pdo,(int)$link['employee_id']);
           if($service){
              $persona['medicion_servicio']=$service;
              $days=(int)$service['total_days'];
@@ -204,10 +205,14 @@ try {
     }
     if($cutoff!=='')$initial=str_replace(' en la institución.',' en la institución, según cálculo de RRHH al '.substr($cutoff,8,2).'/'.substr($cutoff,5,2).'/'.substr($cutoff,0,4).'.',$initial);
  }
- $build=function(array $post)use($structured,$initial,$today,$siacap): string {
+ $build=function(array $post)use($structured,$initial,$today,$siacap,$payroll,$persona): string {
     $ref=strtoupper(trim((string)($post['referencia']??'')));
     if($ref!==''&&(!preg_match('~^[A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4}$~D',$ref)||substr($ref,-4)!==substr($today,0,4)))throw new DomainException('Referencia inválida. Use DIRECCION/DEP-006/AÑO actual.');
     $prefix=$ref!==''?'[[REF:'.$ref."]]\n\n":'';
+    if($payroll){
+        if(!$persona)throw new DomainException('Identidad RRHH no disponible.');
+        return $prefix.cert_payroll_body($persona,cert_payroll_clean((string)($post['contenido']??'')));
+    }
     if(!$structured){
         $content=trim((string)($post['contenido']??''));
         if(str_starts_with($content,'[[REF:'))throw new DomainException('Use el campo de referencia de correspondencia.');
@@ -229,7 +234,7 @@ try {
  if(isset($_GET['preview'])){
     if($_SERVER['REQUEST_METHOD']!=='POST'||!$canEdit||!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
     try{$preview=$build($_POST);}catch(DomainException $e){http_response_code(422);exit($e->getMessage());}
-    if(!is_string($preview)||!mb_check_encoding($preview,'UTF-8')||mb_strlen($preview)>3500){http_response_code(422);exit('Contenido inválido');}
+    if(!is_string($preview)||!mb_check_encoding($preview,'UTF-8')||mb_strlen($preview)>($payroll?6500:3500)){http_response_code(422);exit('Contenido inválido');}
     $bytes=el_pdf($r,trim($preview));
     header('Content-Type: application/pdf');header('X-Content-Type-Options: nosniff');header('Content-Disposition: inline; filename="vista-previa.pdf"');
     echo $bytes;exit;
@@ -247,7 +252,7 @@ try {
         $sq->execute([$eid]);$signerIdentity=$sq->fetch(PDO::FETCH_ASSOC);
         if(!$cfg||!$cfg['habilitado']||!$signerIdentity||!cert_directory_role_eligible($eid))throw new DomainException('Configuración de firmante no disponible.');
         $signerIdentity['cargo']=$cfg['cargo'];
-        if($draft&&$structured&&$medicionValida&&!$stale&&substr_count($draft['contenido'],'Firmante institucional pendiente de asignación.')===1){
+        if($draft&&(($structured&&$medicionValida&&!$stale)||($payroll&&cert_payroll_extract($draft['contenido'])))&&substr_count($draft['contenido'],'Firmante institucional pendiente de asignación.')===1){
             $signaturePreview=cert_master_pdf($r,$draft['contenido'],$signerIdentity);
             $draftHash=hash('sha256',$draft['pdf']);
             $testContext=cert_sign_test_context($id,(int)$draft['version'],$draftHash,$draft['contenido'],$signerIdentity,$cfg);
@@ -297,7 +302,7 @@ try {
       $body=$build($_POST);
       if(!$persona||!$snapshot)throw new DomainException('No se pudo verificar la identidad en RRHH2029.');
       if(!hash_equals($snapshot,(string)($_POST['hash_datos']??'')))throw new DomainException('Los datos de RRHH cambiaron. Recargue y valide nuevamente.');
-      if(!in_array($action,['guardar','enviar'],true)||mb_strlen($body)<20||mb_strlen($body)>3500||!mb_check_encoding($body,'UTF-8'))throw new DomainException('Ingrese un contenido válido de 20 a 3500 caracteres.');
+      if(!in_array($action,['guardar','enviar'],true)||mb_strlen($body)<20||mb_strlen($body)>($payroll?6500:3500)||!mb_check_encoding($body,'UTF-8'))throw new DomainException('Ingrese un contenido válido de 20 a 3500 caracteres.');
       $pdf=el_pdf($r,$body);
       $conn->begin_transaction();
       try{
@@ -309,7 +314,7 @@ try {
           if($inactive&&(!$presencial||(!$ultimo&&!$narrativa&&empty($persona['fechas_baja']))))throw new DomainException('Verifique la atención presencial y la fecha efectiva de baja.');
           if($structured&&!$medicionValida)throw new DomainException('No hay una medición laboral válida para revisar.');
           if($structured&&$stale)throw new DomainException('No se pudo verificar el cálculo vigente de RRHH2029.');
-          if($structured&&trim((string)($_POST['referencia']??''))==='')throw new DomainException('Ingrese la referencia de correspondencia.');
+          if(($structured||$payroll)&&trim((string)($_POST['referencia']??''))==='')throw new DomainException('Ingrese la referencia de correspondencia.');
           if(cert_formato_pendiente($body))throw new DomainException('Complete todos los campos pendientes de la plantilla antes de enviar.');
           $access=cert_access_get($conn,$target);
           if(!$access['habilitado']||!in_array('revisor',$access['roles'],true)||!cert_directory_role_eligible($target))throw new DomainException('Seleccione un revisor habilitado.');
@@ -349,6 +354,9 @@ try {
  if(is_string($savedContent)&&preg_match('~^\[\[REF:([A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4})\]\]\n\n~',$savedContent,$rm)){
     $savedReference=$rm[1];$savedContent=substr($savedContent,strlen($rm[0]));
  }
+ $payrollSaved=$payroll?cert_payroll_extract($draft['contenido']??null):null;
+ $payrollData=$payrollSaved??[];
+ if($payroll&&$error){$tmp=json_decode((string)($_POST['contenido']??''),true);if(is_array($tmp))$payrollData=$tmp;}
  $reference=$error?(string)($_POST['referencia']??''):$savedReference;
  $motivo=trim(preg_replace('/[\r\n{}]+/u',' ',(string)($datosSolicitud['motivo']??'')));$iniciales='';
  $revisorPreferido=(int)($error?($_POST['revisor']??0):($datosSolicitud['revisor_preferido']??0));
@@ -424,6 +432,19 @@ include __DIR__.'/../../../header.php';
 <label class="form-label small">Iniciales de control</label><input name="iniciales" class="form-control form-control-sm mb-2" maxlength="40" value="<?=el_e($iniciales)?>" placeholder="Iniciales autorizadas">
 <small class="text-muted">Los datos de RRHH son de solo lectura. El firmante se asignará en la etapa correspondiente.</small>
 <input type="hidden" name="contenido" value="">
+<?php elseif($payroll&&$canEdit):?>
+<p class="small text-muted">Salario actual RRHH: B/. <?=el_e($persona['salario_actual']??'No disponible')?>. Registre únicamente montos respaldados por Planillas.</p>
+<input type="hidden" name="contenido" value="">
+<?php foreach(['planilla'=>'Número de planilla','salario_texto'=>'Salario actual en letras','respaldo'=>'Referencia del respaldo de Planillas','iniciales'=>'Iniciales de control'] as $k=>$label):?>
+<label class="form-label small"><?=el_e($label)?></label><input class="form-control form-control-sm mb-2" data-payroll-field="<?=el_e($k)?>" value="<?=el_e($payrollData[$k]??'')?>">
+<?php endforeach;?>
+<label class="form-label small">Detalle mensual (hasta 12 meses consecutivos)</label>
+<div class="table-responsive border rounded mb-2"><table class="table table-sm mb-0" style="min-width:1300px"><thead><tr><?php foreach(cert_payroll_columns() as $col):?><th class="small"><?=el_e($col)?></th><?php endforeach;?><th></th></tr></thead><tbody id="payroll-rows"></tbody></table></div>
+<button type="button" id="payroll-add" class="btn btn-sm btn-outline-primary mb-2">Agregar mes</button>
+<label class="form-label small">Pegar desde Excel (12 columnas, sin encabezado)</label><textarea id="payroll-paste" class="form-control form-control-sm mb-1" rows="2" placeholder="Mes, año y 10 importes separados por tabulaciones"></textarea>
+<button type="button" id="payroll-import" class="btn btn-sm btn-outline-secondary mb-2">Cargar filas</button>
+<label class="form-label small">Observaciones salariales</label><textarea data-payroll-field="observaciones" class="form-control form-control-sm" rows="3" maxlength="800"><?=el_e($payrollData['observaciones']??'')?></textarea>
+<small class="text-muted">Total salario, representación y planilla adicional se transcriben según el respaldo. Ingrese 0 cuando corresponda; no se rellenan montos ausentes.</small>
 <?php else:?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($error&&$canEdit?(string)($_POST['contenido']??''):($savedContent??$initial??''))?></textarea><?php endif;?>
 <?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>" <?=$revisorPreferido===(int)$rev['employee_id']?'selected':''?>><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
 <div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$inactive&&!$medicionValida):?><small class="text-warning align-self-center">Pendiente de corroborar la baja y el tiempo de servicio.</small><?php endif;?><?php if($canEdit&&$draft):?><button id="cert-send" name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
@@ -455,10 +476,12 @@ include __DIR__.'/../../../header.php';
  const savedFields=<?=json_encode([$siacap?'SIACAP':$motivo,$iniciales],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
  const savedReference=<?=json_encode($savedReference,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
  const saved=<?=json_encode($savedContent,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
+ const payroll=<?= $payroll?'true':'false' ?>;
+ const payrollSaved=<?=json_encode($payrollSaved,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
  const endpoint=new URL(location.pathname,location.origin);
  endpoint.searchParams.set('id',<?= (int)$id ?>);endpoint.searchParams.set('preview','1');
  let timer, controller, seq=0, url=null, ready=false;
- const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim()===savedFields[1]):input.value.trim()===saved);
+ const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim()===savedFields[1]):(payroll?payrollSaved!==null&&input.value===JSON.stringify(payrollSaved):input.value.trim()===saved));
  const sync=()=>{if(send)send.disabled=requirements();};
  function invalidate(){
    clearTimeout(timer);if(controller)controller.abort();seq++;ready=false;sync();
@@ -484,6 +507,35 @@ include __DIR__.'/../../../header.php';
  document.getElementById('cert-refresh').addEventListener('click',render);
  form.addEventListener('submit',e=>{if(send&&e.submitter===send&&requirements())e.preventDefault();});
  window.addEventListener('pagehide',()=>{if(url)URL.revokeObjectURL(url);});
+ if(payroll){
+   const tbody=document.getElementById('payroll-rows');
+   const fields=[...form.querySelectorAll('[data-payroll-field]')];
+   function collect(){
+     const o={};
+     for(const k of ['planilla','salario_texto','respaldo','observaciones','iniciales'])o[k]=fields.find(f=>f.dataset.payrollField===k).value.trim();
+     o.rows=[...tbody.rows].map(tr=>[...tr.querySelectorAll('input')].map((el,i)=>{const v=el.value.trim();if(i===0&&/^\\d{1,2}$/.test(v))return v.padStart(2,'0');if(i>=2&&/^-?(?:0|[1-9][0-9]{0,8})(?:\\.\\d{1,2})?$/.test(v))return Number(v).toFixed(2);return v;}));
+     input.value=JSON.stringify(o);
+   }
+   function changed(){collect();input.dispatchEvent(new Event('input'));}
+   function add(row=[]){
+     if(tbody.rows.length>=12)return;
+     const tr=tbody.insertRow();
+     for(let i=0;i<12;i++){
+       const td=tr.insertCell(),el=document.createElement('input');el.className='form-control form-control-sm';el.style.minWidth=i<2?'65px':'95px';el.inputMode=i<2?'numeric':'decimal';el.value=row[i]??'';el.placeholder=i===0?'MM':i===1?'AAAA':'0.00';el.addEventListener('input',changed);td.append(el);
+     }
+     const td=tr.insertCell(),btn=document.createElement('button');btn.type='button';btn.className='btn btn-sm btn-outline-danger';btn.textContent='Quitar';btn.onclick=()=>{tr.remove();changed();};td.append(btn);
+   }
+   const initial=<?=json_encode($payrollData['rows']??[],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
+   if(initial.length)initial.forEach(add);else add();
+   fields.forEach(f=>f.addEventListener('input',changed));
+   document.getElementById('payroll-add').onclick=()=>{add();changed();};
+   document.getElementById('payroll-import').onclick=()=>{
+     const rows=document.getElementById('payroll-paste').value.trim().split(/\\r?\\n/).map(line=>line.split('\\t').map(v=>v.trim()));
+     if(rows.length>12||rows.some(r=>r.length!==12)){alert('Pegue de 1 a 12 filas con 12 columnas cada una.');return;}
+     tbody.replaceChildren();rows.forEach(add);changed();
+   };
+   collect();
+ }
  sync();render();
 })();
 </script>
