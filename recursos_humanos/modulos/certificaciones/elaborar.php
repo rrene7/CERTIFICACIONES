@@ -75,7 +75,11 @@ try {
     }
     $ultimo=$isMnj&&$mode==='ultimo';$narrativa=$mode==='narrativa';
  }
- $persona=null;$historialReferencia=null;
+ $persona=null;$historialReferencia=null;$bajaCandidata=null;$bajaConfirmada=null;
+ if($inactive&&!$narrativa){
+    $conn->query("CREATE TABLE IF NOT EXISTS cert_baja_corroborada (solicitud_id BIGINT UNSIGNED PRIMARY KEY,employee_id BIGINT UNSIGNED NOT NULL,accion_id BIGINT UNSIGNED NOT NULL,fecha_baja DATE NOT NULL,fecha_estado DATE NOT NULL,respaldo VARCHAR(250) NOT NULL,actor_id BIGINT UNSIGNED NOT NULL,fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+ }
+
  // No deducir identidad del solicitante a partir de una posición histórica sin vinculación estable.
  if($presencial){$link=['employee_id'=>(int)$presencial['beneficiario_id']];}else{$s=$conn->prepare('SELECT employee_id FROM cert_identidades WHERE usuario_id=?');$owner=(int)$r['usuario_id'];$s->bind_param('i',$owner);$s->execute();$link=$s->get_result()->fetch_assoc();$s->close();}
  if($link){
@@ -101,6 +105,42 @@ try {
           }catch(Throwable $ex){$persona['historial_laboral']=['advertencias'=>['Historial no disponible con la conexión de consulta.']];error_log('Certificaciones: historial laboral no disponible');}
 
       }
+      if($inactive&&!$narrativa&&$presencial&&cert_labor_category_valid($persona,$r['tipo_certificacion'])){
+          $todayB=(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d');
+          $stateDate=$persona['historial_laboral']['fecha_estado']??null;
+          // Sin límite de historial: comprobar que no existe un acto posterior de apertura o cierre.
+          $bq=$pdo->prepare("SELECT a.id,a.action_date,t.legacy_code AS codigo,t.name AS accion,t.is_deactivation,t.is_reactivation FROM employee_actions a JOIN action_types t ON t.id=a.action_type_id WHERE a.employee_id=? AND a.deleted_at IS NULL AND a.action_date<=? AND (t.is_deactivation=1 OR t.is_reactivation=1 OR t.legacy_code IN ('01','11','65')) ORDER BY a.action_date DESC,a.id DESC LIMIT 2");
+          $bq->execute([$link['employee_id'],$todayB]);$rows=$bq->fetchAll(PDO::FETCH_ASSOC);
+          $last=$rows[0]??null;
+          if($last&&(int)$last['is_deactivation']===1&&cert_labor_date($last['action_date'])&&cert_labor_date($stateDate)&&$stateDate!==$last['action_date']&&($rows[1]['action_date']??null)!==$last['action_date']){
+              $bajaCandidata=['accion_id'=>(int)$last['id'],'fecha_baja'=>$last['action_date'],'fecha_estado'=>$stateDate,'accion'=>$last['accion']];
+          }
+          if($bajaCandidata){
+              $q=$conn->prepare('SELECT employee_id,accion_id,fecha_baja,fecha_estado,respaldo,actor_id FROM cert_baja_corroborada WHERE solicitud_id=?');
+              $q->bind_param('i',$id);$q->execute();$c=$q->get_result()->fetch_assoc();$q->close();
+              if($c&&(int)$c['employee_id']===(int)$link['employee_id']&&(int)$c['accion_id']===$bajaCandidata['accion_id']&&$c['fecha_baja']===$bajaCandidata['fecha_baja']&&$c['fecha_estado']===$bajaCandidata['fecha_estado'])$bajaConfirmada=$c;
+          }
+          if($_SERVER['REQUEST_METHOD']==='POST'&&($_POST['accion']??'')==='corroborar_baja'){
+              if(!$canEdit||!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
+              $support=trim((string)($_POST['respaldo_baja']??''));
+              if(!$bajaCandidata||($_POST['confirma_baja']??'')!=='1'||(string)$bajaCandidata['accion_id']!==($_POST['accion_baja_id']??'')||$bajaCandidata['fecha_baja']!==($_POST['fecha_baja']??'')||$bajaCandidata['fecha_estado']!==($_POST['fecha_estado_baja']??'')||mb_strlen($support)<5||mb_strlen($support)>250||preg_match('/[\r\n]/u',$support)){http_response_code(422);exit('Confirme las fechas actuales e indique el documento de respaldo.');}
+              $conn->begin_transaction();
+              try{
+                  $fresh=$load(true);
+                  if(!$fresh||$fresh['estado']!=='pendiente'||$fresh['etapa']!=='asignada'||(int)$fresh['analista_id']!==$eid||!cert_actor_has(cert_actor($conn),'analista'))throw new DomainException('Asignación cambió.');
+                  $emp=(int)$link['employee_id'];$aid=$bajaCandidata['accion_id'];$date=$bajaCandidata['fecha_baja'];$state=$bajaCandidata['fecha_estado'];
+                  $q=$conn->prepare('INSERT INTO cert_baja_corroborada(solicitud_id,employee_id,accion_id,fecha_baja,fecha_estado,respaldo,actor_id) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE employee_id=VALUES(employee_id),accion_id=VALUES(accion_id),fecha_baja=VALUES(fecha_baja),fecha_estado=VALUES(fecha_estado),respaldo=VALUES(respaldo),actor_id=VALUES(actor_id)');
+                  $q->bind_param('iiisssi',$id,$emp,$aid,$date,$state,$support,$eid);$q->execute();$q->close();
+                  $note='Baja corroborada: '.$date.'; estado: '.$state.'; acción ID '.$aid.'; respaldo: '.$support;
+                  $q=$conn->prepare("INSERT INTO cert_flujo_auditoria(solicitud_id,actor_id,accion,anterior,nuevo,destino_id,observacion) VALUES (?,?,'corroborar_baja','asignada','asignada',NULL,?)");
+                  $q->bind_param('iis',$id,$eid,$note);$q->execute();$q->close();
+                  $q=$conn->prepare('DELETE FROM cert_validacion_datos WHERE solicitud_id=?');$q->bind_param('i',$id);$q->execute();$q->close();
+                  $conn->commit();
+              }catch(Throwable $ex){$conn->rollback();throw $ex;}
+              header('Location: elaborar.php?id='.$id);exit;
+          }
+          if($bajaConfirmada)$persona['baja_corroboracion']=$bajaConfirmada;
+      }
       // El motor institucional calcula en memoria; no se actualizan tablas de RRHH.
       try {
           $service=($ultimo||$narrativa)?null:cert_rrhh_calculo_vigente($pdo,(int)$link['employee_id']);
@@ -109,6 +149,7 @@ try {
              $days=(int)$service['total_days'];
              if($days>0 && (int)$service['continuous_days']>=0 && (int)$service['discontinuous_days']>=0 && (int)$service['discontinuity_count']>=0){
                 $persona['tiempo_laborado']=$days.' días';
+                if($inactive){try{cert_legacy_time_load();$persona['tiempo_laborado']=cert_time_words(\App\Support\LegacyTime::calendarFromDays($days));}catch(Throwable $ex){error_log('Certificaciones formato institucional no disponible');}}
                 // No deducir continuidad a partir de un dato ambiguo.
                 if((int)$service['discontinuity_count']>0)$persona['tipo_servicios']='discontinuos';
                 elseif((int)$service['discontinuous_days']===0 && (int)$service['continuous_days']===$days)$persona['tipo_servicios']='continuos';
@@ -121,7 +162,7 @@ try {
     $r['persona']=$persona;
  }
  if($persona&&$inactive&&!$ultimo&&!$narrativa){
-    $persona['fechas_baja']=cert_labor_inactive_dates($persona,(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d'),$r['tipo_certificacion']==='MNJ inactivo'?'mnj':'police');
+    $persona['fechas_baja']=cert_labor_inactive_dates($persona,(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d'),$r['tipo_certificacion']==='MNJ inactivo'?'mnj':'police',$bajaConfirmada);
     $r['persona']=$persona;
  }
 
@@ -134,7 +175,7 @@ try {
  }
  if($ultimo&&$persona){
     $persona['alcance_mnj']='ultimo';
-    try{$persona['ultimo_nombramiento']=cert_mnj_ultimo($pdo,(int)$link['employee_id'],$persona,$r['tipo_certificacion'],(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d'));}
+    try{$persona['ultimo_nombramiento']=cert_mnj_ultimo($pdo,(int)$link['employee_id'],$persona,$r['tipo_certificacion'],(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d'),$bajaConfirmada);}
     catch(Throwable $ex){$persona['ultimo_nombramiento']=null;error_log('Certificaciones último nombramiento: '.get_class($ex));}
     $r['persona']=$persona;
  }
@@ -142,6 +183,11 @@ try {
     $persona['alcance_laboral']='narrativa';
     try{$persona['narrativa_laboral']=cert_labor_narrative($pdo,(int)$link['employee_id'],$persona,$r['tipo_certificacion'],(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d'));}
     catch(Throwable $ex){$persona['narrativa_laboral']=null;error_log('Certificaciones narrativa: '.get_class($ex));}
+    $r['persona']=$persona;
+ }
+ if($persona&&$inactive&&!$ultimo&&!$narrativa){
+    $persona['fecha_inicio']=$persona['fechas_baja']['desde']??null;
+    if(empty($persona['fechas_baja']))unset($persona['tiempo_laborado'],$persona['tipo_servicios']);
     $r['persona']=$persona;
  }
  $initial=$narrativa?cert_labor_narrative_text($persona??[],$persona['narrativa_laboral']??null):($ultimo?cert_mnj_ultimo_texto($persona??[],$persona['ultimo_nombramiento']??null):cert_formato_inicial($r['tipo_certificacion'],$persona));
@@ -374,6 +420,7 @@ include __DIR__.'/../../../header.php';
 <?php else:?><p class="small text-muted">Hoja institucional común. <?php if($initial!==null):?>Formato preliminar cargado automáticamente. Los campos entre dobles llaves requieren información verificada antes de enviar.<?php else:?>Formato específico pendiente de recepción.<?php endif;?> El PDF no tiene validez oficial.</p>
 <?php if($structured&&$canEdit):?><form method="post" class="border rounded p-2 mb-3"><?=csrf_input()?><label class="form-label small fw-semibold">Alcance de certificación laboral</label><div class="d-flex gap-2"><select class="form-select form-select-sm" name="alcance"><option value="completo" <?=(!$ultimo&&!$narrativa)?'selected':''?>>Historial laboral completo</option><?php if($isMnj):?><option value="ultimo" <?=$ultimo?'selected':''?>>Último nombramiento (intervalo calendario)</option><?php endif;?><option value="narrativa" <?=$narrativa?'selected':''?>>Historial laboral narrativo</option></select><button class="btn btn-sm btn-outline-primary" name="accion" value="cambiar_alcance">Aplicar</button></div><small class="text-muted">Al cambiar la modalidad, vuelva a validar y guardar el borrador.</small></form><?php endif;?>
 <?php if($narrativa):?><div class="alert <?=$medicionValida?'alert-info':'alert-warning'?> small"><?=$medicionValida?'Narrativa de acciones registradas. Verifique todos los actos y su respaldo antes de validar.':'No se pudo corroborar la trayectoria documental.'?></div><?php endif;?><?php if($ultimo):?><div class="alert <?=$medicionValida?'alert-info':'alert-warning'?> small">Último nombramiento: <?=$medicionValida?'fechas registradas verificadas. No certifica tiempo efectivo ni continuidad.':'No se pudo corroborar el último nombramiento.'?><?php if(!empty($persona['ultimo_nombramiento'])):?> Inicio: <?=el_e(cert_mnj_fecha($persona['ultimo_nombramiento']['inicio']))?>.<?php endif;?></div><?php endif;?>
+<?php if($bajaCandidata):?><div class="border rounded p-2 mb-3 small"><strong>Discrepancia de fechas de separación</strong><p class="mb-1"><?=el_e($bajaCandidata['accion'])?>: <?=el_e(cert_mnj_fecha($bajaCandidata['fecha_baja']))?></p><p class="mb-2">Estado inactivo: <?=el_e(cert_mnj_fecha($bajaCandidata['fecha_estado']))?></p><?php if($bajaConfirmada):?><p class="text-success">Corroboración registrada. Respaldo: <?=el_e($bajaConfirmada['respaldo'])?></p><?php endif;?><?php if($canEdit):?><form method="post"><?=csrf_input()?><input type="hidden" name="accion_baja_id" value="<?=el_e($bajaCandidata['accion_id'])?>"><input type="hidden" name="fecha_baja" value="<?=el_e($bajaCandidata['fecha_baja'])?>"><input type="hidden" name="fecha_estado_baja" value="<?=el_e($bajaCandidata['fecha_estado'])?>"><label class="form-label">Referencia del documento de respaldo</label><input class="form-control form-control-sm" name="respaldo_baja" maxlength="250" required value="<?=el_e($bajaConfirmada['respaldo']??'')?>"><label class="d-block my-2"><input type="checkbox" name="confirma_baja" value="1" required> Corroboré que la separación fue efectiva en la fecha de la acción indicada.</label><button class="btn btn-sm btn-outline-primary" name="accion" value="corroborar_baja">Corroborar baja</button></form><?php endif;?><small class="text-muted">El historial completo exige además que el motor cierre sus períodos en esa fecha.</small></div><?php endif;?>
 <form method="post" id="cert-editor"><?=csrf_input()?><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><input type="hidden" name="hash_datos" value="<?=el_e($snapshot)?>"><?php if($canEdit):?><div class="form-check mb-3"><input type="checkbox" class="form-check-input" name="validado" id="cert-validado" value="1" <?=$validated?'checked':''?> <?=$persona?'':'disabled'?>><label class="form-check-label small" for="cert-validado">He verificado los datos de RRHH2029 y el respaldo del documento.</label></div><?php endif;?><?php if($canEdit):?><label class="form-label small">Referencia de correspondencia (propuesta)</label><input name="referencia" class="form-control form-control-sm mb-2" maxlength="57" value="<?=el_e($reference)?>" placeholder="DIREH/DEP-006/<?=el_e(substr($today,0,4))?>" style="text-transform:uppercase"><small class="text-muted d-block mb-2">Dirección / Departamento - número / año. Su asignación oficial requiere control de correspondencia.</small><?php endif;?><?php if($structured&&$canEdit):?>
 <?php if($stale):?><div class="alert alert-warning small py-2">No se pudo obtener el cálculo vigente de RRHH2029. No se permite enviar a revisión hasta resolverlo.</div><?php endif;?>
 <label class="form-label small">Motivo del trámite</label><input name="motivo" class="form-control form-control-sm mb-2" maxlength="300" value="<?=el_e($motivo)?>" placeholder="Transcribir de la solicitud original">
