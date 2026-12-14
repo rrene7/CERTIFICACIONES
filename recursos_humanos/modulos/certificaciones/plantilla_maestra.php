@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/rrhh_desglose_salarial.php';
 
 /* Elementos gráficos originales extraídos del DOCX institucional.
  * Instalar únicamente marca_agua.png y pie.png; nunca el QR del ejemplo.
@@ -51,6 +52,12 @@ function cert_master_pdf(array $r,string $body,?array $signer=null,?string $sign
     foreach(preg_split('/\R{2,}/u',trim($body)) as $paragraph){
         $line=trim($paragraph);
         if($line==='')continue;
+        if($r['tipo_certificacion']==='Desglose salarial'&&str_starts_with($line,'[[PLANILLA:')){
+            $data=cert_payroll_extract($line);
+            if(!$data)throw new DomainException('Detalle salarial inválido.');
+            cert_payroll_pdf_table($p,$data['rows']);continue;
+        }
+        if($r['tipo_certificacion']==='Desglose salarial'&&mb_strtolower($line,'UTF-8')==='atentamente,'&&$p->GetY()>180)$p->AddPage();
         if(mb_strtolower($line,'UTF-8')==='atentamente,')$p->Ln(9);
         if($signer!==null&&$line==='Firmante institucional pendiente de asignación.'){
             if($signaturePath!==null){
@@ -80,6 +87,6 @@ function cert_master_pdf(array $r,string $body,?array $signer=null,?string $sign
         $p->SetY(235);$p->SetFont('Arial','I',8);
         $p->Cell(0,5,cert_master_text('ESTE DOCUMENTO TIENE VIGENCIA POR TREINTA (30) DÍAS A PARTIR DE LA FECHA.'),0,1,'C');
     }
-    if($p->PageNo()!==1)throw new DomainException('El documento excede una página carta. Reduzca el contenido.');
+    if(($r['tipo_certificacion']==='Desglose salarial'&&$p->PageNo()>3)||($r['tipo_certificacion']!=='Desglose salarial'&&$p->PageNo()!==1))throw new DomainException('El documento excede una página carta. Reduzca el contenido.');
     return $p->Output('S');
 }
