@@ -40,12 +40,37 @@ function cert_payroll_clean(string $raw): array {
     }
     return $out;
 }
-function cert_payroll_body(array $person,array $data): string {
-    foreach(['nombre','cedula','seguro_soc','rango','posicion','salario_actual'] as $k)if(!isset($person[$k])||trim((string)$person[$k])==='')throw new DomainException('Dato RRHH pendiente: '.$k);
-    if(!is_numeric($person['salario_actual'])||(float)$person['salario_actual']<0)throw new DomainException('Salario actual no disponible.');
+/** Vista preliminar: los vacíos no se convierten en cero ni se guardan. */
+function cert_payroll_preview_data(string $raw): array {
+    $p=json_decode($raw,true);
+    if(!is_array($p))$p=[];
+    $out=[];
+    foreach(['planilla'=>40,'salario_texto'=>180,'respaldo'=>180,'observaciones'=>800,'iniciales'=>40] as $key=>$max){
+        $v=$p[$key]??'';
+        $v=is_string($v)?mb_substr(trim($v),0,$max):'';
+        $out[$key]=preg_replace('/[{}\[\]\r\n\x00-\x1F]/u',' ',$v);
+    }
+    $rows=$p['rows']??[];
+    if(!is_array($rows)||!$rows)$rows=[array_fill(0,12,'')];
+    $out['rows']=[];
+    foreach(array_slice($rows,0,12) as $row){
+        $cells=[];
+        for($i=0;$i<12;$i++){
+            $v=is_array($row)&&is_string($row[$i]??null)?trim($row[$i]):'';
+            $valid=$i===0?preg_match('/^(0[1-9]|1[0-2])$/D',$v):($i===1?preg_match('/^(19[0-9]{2}|20[0-9]{2})$/D',$v):preg_match('/^-?(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,2})?$/D',$v));
+            $cells[]=$valid?($i>=2?number_format((float)$v,2,'.',''):$v):'';
+        }
+        $out['rows'][]=$cells;
+    }
+    return $out;
+}
+function cert_payroll_body(array $person,array $data,bool $preview=false): string {
+    foreach(['nombre','cedula','seguro_soc','rango','posicion','salario_actual'] as $k)if(!isset($person[$k])||trim((string)$person[$k])===''){if(!$preview)throw new DomainException('Dato RRHH pendiente: '.$k);$person[$k]='Pendiente';}
+    if((!is_numeric($person['salario_actual'])||(float)$person['salario_actual']<0)&&!$preview)throw new DomainException('Salario actual no disponible.');
     $rows=$data['rows'];$first=reset($rows);$last=end($rows);
-    $period=$first[0].'/'.$first[1].' hasta '.$last[0].'/'.$last[1];
-    $salary=number_format((float)$person['salario_actual'],2,'.',',');
+    $period=($first[0]!==''&&$first[1]!==''&&$last[0]!==''&&$last[1]!=='')?$first[0].'/'.$first[1].' hasta '.$last[0].'/'.$last[1]:'pendiente de indicar';
+    $salary=is_numeric($person['salario_actual'])?number_format((float)$person['salario_actual'],2,'.',','):'Pendiente';
+    if($preview){foreach(['planilla','salario_texto','iniciales'] as $k)if($data[$k]==='')$data[$k]='Pendiente';}
     $json=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
     return "A QUIEN CONCIERNE:\n\nEl suscrito Director Nacional de Recursos Humanos de la Policía Nacional, a solicitud de la Caja de Seguro Social,\n\nCERTIFICA:\n\nQue ".$person['nombre'].", con cédula de identidad personal No. ".$person['cedula'].", Seguro Social No. ".$person['seguro_soc'].", ".$person['rango'].", posición No. ".$person['posicion'].", planilla No. ".$data['planilla'].", actualmente registra un salario mensual de B/. ".$salary." (".$data['salario_texto'].").\n\nDurante el período ".$period.", devengó salario de la siguiente manera:\n\n[[PLANILLA:".$json."]]\n\n".($data['observaciones']!==''?"Observaciones: ".$data['observaciones']."\n\n":'')."Atentamente,\n\nFirmante institucional pendiente de asignación.\n\nIniciales de control: ".$data['iniciales'];
 }
