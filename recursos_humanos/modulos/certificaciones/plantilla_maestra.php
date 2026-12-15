@@ -32,6 +32,7 @@ function cert_master_text(string $value): string {
 }
 function cert_master_pdf(array $r,string $body,?array $signer=null,?string $signaturePath=null): string {
     $editor=cert_editor_extract($body);
+    $drp=$r['tipo_certificacion']==='DRP';$signAlign=$drp?'L':'C';
     $reference='';
     if(preg_match('~^\[\[REF:([A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4})\]\]\n\n~',$body,$m)){
         $reference=$m[1];$body=substr($body,strlen($m[0]));
@@ -44,6 +45,7 @@ function cert_master_pdf(array $r,string $body,?array $signer=null,?string $sign
     $months=[1=>'enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
     $p->Cell(0,5,cert_master_text('Panamá, '.$now->format('j').' de '.$months[(int)$now->format('n')].' de '.$now->format('Y')),0,1,'R');
     $p->Cell(0,5,cert_master_text($reference!==''?$reference:'DIRECCIÓN/DEP-___/'.$now->format('Y')),0,1,'R');
+    if($drp&&!empty($editor['control']))$p->Cell(0,5,cert_master_text('Control '.$editor['control']),0,1,'R');
     $p->Ln(9);
     $corporativa=in_array($r['tipo_certificacion'],['Policía activo','Policía inactivo','MNJ activo','MNJ inactivo','SIACAP','Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true);
     if($editor!==null){/* El título forma parte del contenido redactado. */}
@@ -69,12 +71,12 @@ function cert_master_pdf(array $r,string $body,?array $signer=null,?string $sign
                 $info=getimagesize($signaturePath);
                 if(!$info||$info[2]!==IMAGETYPE_PNG||$info[0]<1||$info[1]<1)throw new DomainException('Imagen de firma inválida.');
                 $w=min(55,14*$info[0]/$info[1]);$h=$w*$info[1]/$info[0];
-                $p->Image($signaturePath,(215.9-$w)/2,$p->GetY()+(15-$h)/2,$w,$h,'PNG');
+                $p->Image($signaturePath,$drp?11:(215.9-$w)/2,$p->GetY()+(15-$h)/2,$w,$h,'PNG');
             }
             $p->Ln(15);
-            $p->SetFont('Arial','B',11);$p->MultiCell(0,5.4,cert_master_text($signer['nombre']),0,'C');
-            $p->SetFont('Arial','',11);$p->MultiCell(0,5.4,cert_master_text($signer['rango']),0,'C');
-            $p->MultiCell(0,5.4,cert_master_text($signer['cargo']),0,'C');$p->Ln(3);continue;
+            $p->SetFont('Arial','B',11);$p->MultiCell(0,5.4,cert_master_text($signer['nombre']),0,$signAlign);
+            $p->SetFont('Arial','',11);$p->MultiCell(0,5.4,cert_master_text($signer['rango']),0,$signAlign);
+            $p->MultiCell(0,5.4,cert_master_text($signer['cargo']),0,$signAlign);$p->Ln(3);continue;
         }
         if(str_starts_with($line,'Firmante institucional'))$p->Ln(15);
         if(str_starts_with($line,'Iniciales de control:')){
