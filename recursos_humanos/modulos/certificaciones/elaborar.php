@@ -223,11 +223,15 @@ try {
     }
     if($cutoff!=='')$initial=str_replace(' en la institución.',' en la institución, según cálculo de RRHH al '.substr($cutoff,8,2).'/'.substr($cutoff,5,2).'/'.substr($cutoff,0,4).'.',$initial);
  }
- $build=function(array $post,bool $previewOnly=false,bool $fromAutomatic=false)use($structured,$initial,$today,$siacap,$payroll,$persona,$manual): string {
+ $build=function(array $post,bool $previewOnly=false,bool $fromAutomatic=false)use($structured,$initial,$today,$siacap,$payroll,$persona,$manual,$drp,$drpMeta): string {
     $ref=strtoupper(trim((string)($post['referencia']??'')));
     if($ref!==''&&(!preg_match('~^[A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4}$~D',$ref)||substr($ref,-4)!==substr($today,0,4)))throw new DomainException('Referencia inválida. Use DIRECCION/DEP-006/AÑO actual.');
     $prefix=$ref!==''?'[[REF:'.$ref."]]\n\n":'';
-    if($manual&&!$fromAutomatic)return $prefix.cert_editor_body((string)($post['contenido']??''),$previewOnly);
+    if($manual&&!$fromAutomatic){
+        $raw=(string)($post['contenido']??'');
+        if($drp){$data=cert_editor_clean($raw,$previewOnly);$data['control']=$drpMeta['numero_control'];$raw=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);}
+        return $prefix.cert_editor_body($raw,$previewOnly);
+    }
     if($payroll){
         if(!$persona)throw new DomainException('Identidad RRHH no disponible.');
         $raw=(string)($post['contenido']??'');
@@ -474,7 +478,21 @@ include __DIR__.'/../../../header.php';
 <?php if($bajaCandidata):?><div class="small text-muted mb-2">Salida según acción RRHH: <strong><?=el_e(cert_mnj_fecha($bajaCandidata['fecha_baja']))?></strong> · <?=el_e($bajaCandidata['accion'])?>.<?php if($bajaCandidata['fecha_estado']!==$bajaCandidata['fecha_baja']):?> Fecha administrativa: <?=el_e($bajaCandidata['fecha_estado']??'No registrada')?>.<?php endif;?></div><?php endif;?>
 <form method="post" id="cert-editor"><?=csrf_input()?><input type="hidden" name="modalidad_editor" value="<?=$manual?'manual':'automatico'?>"><input type="hidden" name="version" value="<?=(int)($draft['version']??0)?>"><input type="hidden" name="hash_datos" value="<?=el_e($snapshot)?>"><?php if($canEdit):?><div class="form-check mb-3"><input type="checkbox" class="form-check-input" name="validado" id="cert-validado" value="1" <?=$validated?'checked':''?> <?=$persona?'':'disabled'?>><label class="form-check-label small" for="cert-validado">He verificado los datos de RRHH2029 y el respaldo del documento.</label></div><?php endif;?><?php if($canEdit):?><label class="form-label small">Referencia de correspondencia (propuesta)</label><input name="referencia" class="form-control form-control-sm mb-2" maxlength="57" value="<?=el_e($reference)?>" placeholder="DIREH/DEP-006/<?=el_e(substr($today,0,4))?>" style="text-transform:uppercase"><small class="text-muted d-block mb-2">Dirección / Departamento - número / año. Su asignación oficial requiere control de correspondencia.</small><?php endif;?><?php if($manual&&$canEdit):?>
 <p class="small text-muted">Escriba directamente en la hoja de la izquierda. El sistema añade la firma y los elementos institucionales.</p>
-<label class="form-label small" for="editor-initials">Iniciales de control</label>
+<?php if($drp&&$persona):?>
+ <details class="border rounded p-2 mb-3" open><summary class="small fw-semibold">Datos verificados de DRP</summary>
+ <small class="text-muted d-block my-2">Complete los datos con el expediente u OGD. Aplicar reemplaza solamente los marcadores pendientes; para modificar texto ya aplicado, use la hoja.</small>
+ <label class="small">Cédula para impresión</label><input id="drp-cedula" class="form-control form-control-sm mb-2" value="<?=el_e(cert_drp_cedula_candidate((string)$persona['cedula']))?>" maxlength="40">
+ <small class="text-muted d-block mb-2">Registro original: <?=el_e($persona['cedula'])?>. Confirme la cédula propuesta con el respaldo.</small>
+ <?php if((int)($persona['is_inactive']??0)===1):?>
+ <label class="small">Fecha efectiva de baja</label><input id="drp-fecha" type="date" max="<?=el_e($today)?>" class="form-control form-control-sm mb-2" value="<?=el_e($persona['drp_accion']['action_date']??'')?>">
+ <label class="small">Motivo de baja</label><input id="drp-motivo" class="form-control form-control-sm mb-2" maxlength="180" value="<?=el_e($persona['drp_accion']['accion']??'')?>">
+ <label class="small">Número de OGD</label><input id="drp-ogd" class="form-control form-control-sm mb-2" maxlength="80" value="<?=el_e($persona['drp_accion']['ogd_number']??'')?>">
+ <label class="small">Año de OGD</label><input id="drp-anio" type="number" min="1900" max="<?=el_e(substr($today,0,4))?>" class="form-control form-control-sm mb-2">
+ <?php endif;?>
+ <label class="form-check small mb-2"><input type="checkbox" class="form-check-input" id="drp-confirmar"> Verifiqué estos datos con el respaldo institucional.</label>
+ <button type="button" id="drp-aplicar" class="btn btn-sm btn-outline-primary w-100">Aplicar al documento</button><div id="drp-aviso" class="small text-muted mt-1" role="status"></div></details>
+ <?php endif;?>
+ <label class="form-label small" for="editor-initials">Iniciales de control</label>
 <input id="editor-initials" class="form-control form-control-sm mb-2" maxlength="40" value="<?=el_e($manualData['initials'])?>">
 <input type="hidden" name="contenido" value="">
 <?php elseif($structured&&$canEdit):?>
@@ -532,10 +550,10 @@ include __DIR__.'/../../../header.php';
 </div>
 <div class="cert-sheet">
 <div class="cert-sheet-title" style="font-size:20px;border-bottom:6px solid black;padding-bottom:4px">Dirección Nacional de Recursos Humanos</div>
-<div class="text-end mt-3 mb-4 small"><div>Panamá, <?=el_e($today)?></div><div id="editor-sheet-reference"></div></div>
+<div class="text-end mt-3 mb-4 small"><div>Panamá, <?=el_e(cert_drp_date_text($today))?></div><div id="editor-sheet-reference"></div><?php if($drp):?><div>Control <?=el_e($drpMeta['numero_control'])?></div><?php endif;?></div>
 <div id="editor-paragraphs" style="min-height:160px"></div>
 <div style="margin-top:26px;font-size:14px">Atentamente,</div>
-<div class="text-center text-muted" style="margin:54px 0 20px;font-size:13px">Firmante institucional pendiente de asignación.</div>
+<div class="<?=$drp?'text-start':'text-center'?> text-muted" style="margin:54px 0 20px;font-size:13px">Firmante institucional pendiente de asignación.</div>
 <div id="editor-sheet-initials" style="font-size:11px"></div>
 <div style="flex:1;min-height:40px"></div>
 <img src="assets/plantilla/pie.png" alt="Pie institucional" style="width:100%;height:auto">
@@ -641,7 +659,9 @@ include __DIR__.'/../../../header.php';
        if(runs.some(r=>r.style!==row.style)||el.dataset.rich==='1')row.runs=runs;
        return row;
      });
-     input.value=JSON.stringify({initials:initials.value.trim(),paragraphs});
+     const data={initials:initials.value.trim(),paragraphs};
+     <?php if($drp):?>data.control=<?=json_encode($drpMeta['numero_control'],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;<?php endif;?>
+     input.value=JSON.stringify(data);
      document.getElementById('editor-sheet-initials').textContent=initials.value.trim();
      document.getElementById('editor-sheet-reference').textContent=form.elements.referencia.value.trim().toUpperCase()||'Número de nota pendiente';
    }
@@ -704,6 +724,28 @@ include __DIR__.'/../../../header.php';
    document.getElementById('editor-number').onclick=()=>{let n=1;for(let p=active.previousElementSibling;p&&/^\d+\.\s/.test(p.innerText);p=p.previousElementSibling)n++;prefix(n+'. ');};
    document.getElementById('editor-page').onclick=()=>{if(active)update('page',active.dataset.page!=='true');};
    document.getElementById('editor-undo').onclick=()=>restore(-1);document.getElementById('editor-redo').onclick=()=>restore(1);
+   <?php if($drp&&$persona):?>
+   document.getElementById('drp-aplicar').onclick=()=>{
+     const get=id=>document.getElementById('drp-'+id);
+     const msg=get('aviso');
+     if(!get('confirmar').checked){msg.textContent='Confirme la verificación del respaldo.';return;}
+     const oldId=<?=json_encode((string)$persona['cedula'],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
+     const newId=get('cedula').value.trim();
+     if(!newId||/[{}\[\]\x00-\x1f]/.test(newId)){msg.textContent='Revise la cédula.';return;}
+     const replacements=[[oldId,newId]];
+     const fields=[['motivo','{{motivo_baja}}'],['ogd','{{numero_ogd}}'],['anio','{{anio_ogd_verificado}}']];
+     for(const [id,marker] of fields){const el=get(id);if(!el||!el.value.trim())continue;if(!el.checkValidity()||/[{}\[\]\x00-\x1f]/.test(el.value)){msg.textContent='Revise los datos de baja y OGD.';return;}replacements.push([marker,el.value.trim()]);}
+     const date=get('fecha');if(date&&date.value){if(!date.checkValidity()){msg.textContent='Revise la fecha de baja.';return;}const [y,m,d]=date.value.split('-').map(Number);const months=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];replacements.push(['{{fecha_efectiva_baja}}',d+' de '+months[m-1]+' de '+y]);}
+     let count=0;
+     for(const el of root.children){
+       // Conservar estilos; reemplazar únicamente cuando el marcador está completo en un nodo de texto.
+       const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;
+       while(n=walker.nextNode()){let t=n.nodeValue;for(const [a,b] of replacements)if(a&&a!==b&&t.includes(a)){t=t.split(a).join(b);count++;}n.nodeValue=t;}
+     }
+     changed();msg.textContent=count?'Datos aplicados. Revise el documento y guarde el borrador.':'No hay marcadores coincidentes. Edite directamente la hoja si necesita corregir datos ya escritos.';
+     checked.checked=false;sync();
+   };
+   <?php endif;?>
    collectManual();record();
  }
  if(payroll){
