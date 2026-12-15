@@ -442,7 +442,6 @@ include __DIR__.'/../../../header.php';
 <label class="form-label small"><?=el_e($label)?></label><input class="form-control form-control-sm mb-2" data-payroll-field="<?=el_e($k)?>" value="<?=el_e($payrollData[$k]??'')?>" <?=$k==='salario_texto'?'readonly':''?>>
 <?php if($k==='planilla'):?><small class="text-muted d-block mb-2"><?=el_e($persona['planilla_sugerida']['fuente']??'Sin número único disponible; escriba el número de planilla.')?>. Campo editable.</small><?php endif;?>
 <?php endforeach;?>
-<?php if(preg_match('/^([0-9])\1{5,}$/D',trim((string)($persona['seguro_soc']??'')))):?><p class="alert alert-warning small">Seguro Social posiblemente provisional. Verifique y corrija el registro en RRHH2029 antes de emitir.</p><?php endif;?>
 <label class="form-label small">Período solicitado</label>
 <div class="row g-2 mb-2"><div class="col-6"><label class="small" for="payroll-from">Desde</label><input id="payroll-from" type="month" class="form-control form-control-sm" max="<?=el_e(substr($today,0,7))?>"></div><div class="col-6"><label class="small" for="payroll-to">Hasta</label><input id="payroll-to" type="month" class="form-control form-control-sm" max="<?=el_e(substr($today,0,7))?>"></div></div>
 <button type="button" id="payroll-generate" class="btn btn-sm btn-primary mb-2">Generar meses</button>
@@ -456,7 +455,7 @@ include __DIR__.'/../../../header.php';
 <small class="text-muted">Total salario, representación y planilla adicional se transcriben según el respaldo. Ingrese 0 cuando corresponda; no se rellenan montos ausentes.</small>
 <?php else:?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($error&&$canEdit?(string)($_POST['contenido']??''):($savedContent??$initial??''))?></textarea><?php endif;?>
 <?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>" <?=$revisorPreferido===(int)$rev['employee_id']?'selected':''?>><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
-<div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$inactive&&!$medicionValida):?><small class="text-warning align-self-center">Pendiente de corroborar la baja y el tiempo de servicio.</small><?php endif;?><?php if($canEdit&&$draft):?><button id="cert-send" name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
+<?php if($canEdit):?><p id="cert-send-hint" class="small text-muted mt-2" role="status"></p><?php endif;?><div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$inactive&&!$medicionValida):?><small class="text-warning align-self-center">Pendiente de corroborar la baja y el tiempo de servicio.</small><?php endif;?><?php if($canEdit&&$draft):?><button id="cert-send" name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
 </form><?php endif;?>
 <hr><details <?=$canEdit&&($history[0]['accion']??'')==='corregir'?'open':''?>><summary class="small fw-semibold">Historial de la solicitud</summary>
 <?php $actions=['prueba_pin_correcta'=>'Prueba de PIN correcta (sin emisión)','prueba_pin_fallida'=>'Prueba de PIN rechazada','devolver_firma'=>'Devuelto al revisor por firmante','corregir'=>'Devuelto al analista','remitir_firma'=>'Aprobado y enviado a firma','guardar_borrador'=>'Borrador guardado','elaborar'=>'Enviado a revisión'];foreach($history as $h):?><div class="small border-bottom py-2"><strong><?=el_e($actions[$h['accion']]??$h['accion'])?></strong><div><?=el_e($actorNames[(int)$h['actor_id']]??('Funcionario #'.$h['actor_id']))?> · <?=el_e($h['fecha'])?></div><?php if(trim($h['observacion'])!==''):?><div style="white-space:pre-wrap"><?=el_e($h['observacion'])?></div><?php endif;?></div><?php endforeach;?></details></div></div></div></div></div>
@@ -481,7 +480,17 @@ include __DIR__.'/../../../header.php';
  const medicionValida=<?= $medicionValida?'true':'false' ?>;
  const corte=form.elements.aceptar_corte;
  const reviewer=form.elements.revisor;
- const requirements=()=>!ready||!validated||!checked.checked||saved===null||!same()||!reviewer.value||(structured&&(!medicionValida||!form.elements.motivo.value.trim()||!form.elements.iniciales.value.trim()||!form.elements.referencia.value.trim()||stale));
+ const blockers=()=>{
+   const b=[];
+   if(!ready)b.push('Actualice la vista previa.');
+   if(!checked.checked)b.push('Marque la verificación de datos.');
+   if(!reviewer.value)b.push('Seleccione el revisor.');
+   if(!validated||saved===null||!same())b.push('Guarde el borrador con los datos verificados.');
+   if((structured||payroll)&&!form.elements.referencia.value.trim())b.push('Ingrese la referencia de correspondencia.');
+   if(structured&&(!medicionValida||stale||!form.elements.motivo.value.trim()||!form.elements.iniciales.value.trim()))b.push('Complete y verifique los datos laborales.');
+   return b;
+ };
+ const requirements=()=>blockers().length>0;
  const savedFields=<?=json_encode([$siacap?'SIACAP':$motivo,$iniciales],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
  const savedReference=<?=json_encode($savedReference,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
  const saved=<?=json_encode($savedContent,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
@@ -491,7 +500,7 @@ include __DIR__.'/../../../header.php';
  endpoint.searchParams.set('id',<?= (int)$id ?>);endpoint.searchParams.set('preview','1');
  let timer, controller, seq=0, url=null, ready=false;
  const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim()===savedFields[1]):(payroll?payrollSaved!==null&&input.value===JSON.stringify(payrollSaved):input.value.trim()===saved));
- const sync=()=>{if(send)send.disabled=requirements();};
+ const sync=()=>{if(send){send.disabled=requirements();send.title=blockers().join(' ');}const hint=document.getElementById('cert-send-hint');if(hint)hint.textContent=blockers().join(' ');};
  function invalidate(){
    clearTimeout(timer);if(controller)controller.abort();seq++;ready=false;sync();
    open.removeAttribute('href');open.classList.add('disabled');open.setAttribute('aria-disabled','true');
