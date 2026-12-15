@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/rrhh_desglose_salarial.php';
+require_once __DIR__.'/editor_narrativo.php';
 
 /* Elementos gráficos originales extraídos del DOCX institucional.
  * Instalar únicamente marca_agua.png y pie.png; nunca el QR del ejemplo.
@@ -30,6 +31,7 @@ function cert_master_text(string $value): string {
     return $s;
 }
 function cert_master_pdf(array $r,string $body,?array $signer=null,?string $signaturePath=null): string {
+    $editor=cert_editor_extract($body);
     $reference='';
     if(preg_match('~^\[\[REF:([A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4})\]\]\n\n~',$body,$m)){
         $reference=$m[1];$body=substr($body,strlen($m[0]));
@@ -44,7 +46,8 @@ function cert_master_pdf(array $r,string $body,?array $signer=null,?string $sign
     $p->Cell(0,5,cert_master_text($reference!==''?$reference:'DIRECCIÓN/DEP-___/'.$now->format('Y')),0,1,'R');
     $p->Ln(9);
     $corporativa=in_array($r['tipo_certificacion'],['Policía activo','Policía inactivo','MNJ activo','MNJ inactivo','SIACAP','Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true);
-    if($r['tipo_certificacion']==='SIACAP'){
+    if($editor!==null){/* El título forma parte del contenido redactado. */}
+    elseif($r['tipo_certificacion']==='SIACAP'){
         $p->SetFont('Arial','B',12);$p->Cell(0,6,'SIACAP',0,1,'C');$p->Ln(3);
     }elseif(!$corporativa && !preg_match('/^Certificación de puntajes/u',$r['tipo_certificacion']) && !in_array($r['tipo_certificacion'],['DRP','Ficha CSS','Prestaciones CSS','Desglose salarial'],true)){
         $p->SetFont('Arial','B',12);$p->MultiCell(0,6,cert_master_text($r['tipo_certificacion']),0,'C');$p->Ln(3);
@@ -52,6 +55,8 @@ function cert_master_pdf(array $r,string $body,?array $signer=null,?string $sign
     foreach(preg_split('/\R{2,}/u',trim($body)) as $paragraph){
         $line=trim($paragraph);
         if($line==='')continue;
+        if($editor!==null&&str_starts_with($line,'[[EDITOR:')){cert_editor_pdf_content($p,$editor);continue;}
+        if($editor!==null&&mb_strtolower($line,'UTF-8')==='atentamente,'&&$p->GetY()>175)$p->AddPage();
         if($r['tipo_certificacion']==='Desglose salarial'&&str_starts_with($line,'[[PLANILLA:')){
             $data=cert_payroll_extract($line);
             if(!$data)throw new DomainException('Detalle salarial inválido.');
@@ -87,6 +92,6 @@ function cert_master_pdf(array $r,string $body,?array $signer=null,?string $sign
         $p->SetY(235);$p->SetFont('Arial','I',8);
         $p->Cell(0,5,cert_master_text('ESTE DOCUMENTO TIENE VIGENCIA POR TREINTA (30) DÍAS A PARTIR DE LA FECHA.'),0,1,'C');
     }
-    if(($r['tipo_certificacion']==='Desglose salarial'&&$p->PageNo()>3)||($r['tipo_certificacion']!=='Desglose salarial'&&$p->PageNo()!==1))throw new DomainException('El documento excede una página carta. Reduzca el contenido.');
+    if(($editor!==null&&$p->PageNo()>5)||($editor===null&&(($r['tipo_certificacion']==='Desglose salarial'&&$p->PageNo()>3)||($r['tipo_certificacion']!=='Desglose salarial'&&$p->PageNo()!==1))))throw new DomainException('El documento excede una página carta. Reduzca el contenido.');
     return $p->Output('S');
 }
