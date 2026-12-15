@@ -103,7 +103,6 @@ function cert_payroll_body(array $person,array $data,bool $preview=false): strin
     if((!is_numeric($person['salario_actual'])||(float)$person['salario_actual']<0)&&!$preview)throw new DomainException('Salario actual no disponible.');
     $data['salario_texto']=cert_payroll_salary_words($person['salario_actual']);
     if(!$preview&&$data['salario_texto']==='')throw new DomainException('No se pudo expresar el salario actual en letras.');
-    if(!$preview&&preg_match('/^([0-9])\1{5,}$/D',trim((string)$person['seguro_soc'])))throw new DomainException('Número de Seguro Social posiblemente provisional. Verifique y corrija el registro en RRHH2029 antes de emitir.');
     $rows=$data['rows'];$first=reset($rows);$last=end($rows);
     $period=($first[0]!==''&&$first[1]!==''&&$last[0]!==''&&$last[1]!=='')?$first[0].'/'.$first[1].' hasta '.$last[0].'/'.$last[1]:'pendiente de indicar';
     $salary=is_numeric($person['salario_actual'])?number_format((float)$person['salario_actual'],2,'.',','):'Pendiente';
