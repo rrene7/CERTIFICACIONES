@@ -21,30 +21,20 @@ function cert_payroll_salary_words($value): string {
     $currency=$n===1?' balboa':($n>=1000000&&$n%1000000===0?' de balboas':' balboas');
     return mb_strtoupper(cert_payroll_apocope(cert_payroll_number_words($n)).$currency.' con '.$cents.'/100','UTF-8');
 }
-/** Solo números vinculados directamente al identificador del funcionario.
- * Los trámites históricos son sugerencias editables, no una asignación vigente garantizada.
- */
+/** Misma fuente que EmployeeController::employeeHeader en RRHH2029. */
 function cert_payroll_number(PDO $pdo,int $employeeId): ?array {
-    foreach(['payroll_number','planilla'] as $column){
-        try{
-            $q=$pdo->prepare("SELECT `$column` FROM employees WHERE id=? AND is_position_placeholder=0");
-            $q->execute([$employeeId]);$v=trim((string)$q->fetchColumn());
-            if(preg_match('/^[0-9]{1,20}$/D',$v)&&trim($v,'0')!=='')return ['numero'=>$v,'fuente'=>'Ficha RRHH2029'];
-        }catch(PDOException $e){}
+    try {
+        $q=$pdo->prepare("SELECT DISTINCT lus.planilla FROM employees e LEFT JOIN units u ON u.id=e.unit_id LEFT JOIN legacy_units_snapshot lus ON lus.legacy_code=u.legacy_code WHERE e.id=? AND e.is_position_placeholder=0");
+        $q->execute([$employeeId]);
+        $values=$q->fetchAll(PDO::FETCH_COLUMN);
+        if(count($values)!==1)return null;
+        $v=trim((string)$values[0]);
+        if(!preg_match('/^[0-9]{1,20}$/D',$v)||trim($v,'0')==='')return null;
+        return ['numero'=>$v,'fuente'=>'Planilla de la unidad registrada en RRHH2029'];
+    } catch(PDOException $e) {
+        error_log('Certificaciones: consulta de planilla no disponible; verificar permisos de lectura. SQLSTATE '.$e->getCode());
+        return null;
     }
-    $values=[];$available=0;
-    foreach(['procedures','workflow_requests'] as $table){
-        try{
-            $q=$pdo->prepare("SELECT DISTINCT payroll_number FROM `$table` WHERE employee_id=? AND payroll_number IS NOT NULL");
-            $q->execute([$employeeId]);$available++;
-            foreach($q->fetchAll(PDO::FETCH_COLUMN) as $v){
-                $v=trim((string)$v);
-                if(preg_match('/^[0-9]{1,20}$/D',$v)&&trim($v,'0')!=='')$values[$v]=$v;
-            }
-        }catch(PDOException $e){}
-    }
-    if(count($values)!==1)return null;
-    return ['numero'=>reset($values),'fuente'=>'Trámites registrados en RRHH2029; verificar vigencia'];
 }
 function cert_payroll_columns(): array {
     return ['Mes','Año','Salario mensual','Sobresueldo antigüedad','Retroactivo sobresueldo','Ascenso al rango','Retroactivo ascenso','Título universitario','Retroactivo título','Total salario','Gasto representación','Planilla adicional'];
