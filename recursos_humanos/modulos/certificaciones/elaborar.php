@@ -85,6 +85,7 @@ try {
    $q->execute([$link['employee_id']]);$persona=$q->fetch();
    if($persona){
       $persona['dependencia']=cert_rrhh_dependencia($pdo,(int)$persona['current_moi_unit_id']);
+      if($payroll)$persona['planilla_sugerida']=cert_payroll_number($pdo,(int)$link['employee_id']);
       $hire=$persona['hire_date']??'';
       if(is_string($hire)&&preg_match('/^\d{4}-\d{2}-\d{2}$/D',$hire)){
           [$y,$m,$d]=array_map('intval',explode('-',$hire));
@@ -358,7 +359,7 @@ try {
  $payrollSaved=$payroll?cert_payroll_extract($draft['contenido']??null):null;
  $payrollData=$payrollSaved??[];
  if($payroll&&$error){$tmp=json_decode((string)($_POST['contenido']??''),true);if(is_array($tmp))$payrollData=$tmp;}
- if($payroll)$payrollData['salario_texto']=cert_payroll_salary_words($persona['salario_actual']??null);
+ if($payroll){$payrollData['salario_texto']=cert_payroll_salary_words($persona['salario_actual']??null);if(!$payrollSaved&&!$error)$payrollData['planilla']=$persona['planilla_sugerida']['numero']??'';}
  $reference=$error?(string)($_POST['referencia']??''):$savedReference;
  $motivo=trim(preg_replace('/[\r\n{}]+/u',' ',(string)($datosSolicitud['motivo']??'')));$iniciales='';
  $revisorPreferido=(int)($error?($_POST['revisor']??0):($datosSolicitud['revisor_preferido']??0));
@@ -437,8 +438,9 @@ include __DIR__.'/../../../header.php';
 <?php elseif($payroll&&$canEdit):?>
 <p class="small text-muted">Salario actual RRHH: B/. <?=el_e($persona['salario_actual']??'No disponible')?>. Registre únicamente montos respaldados por Planillas.</p>
 <input type="hidden" name="contenido" value="">
-<?php foreach(['planilla'=>'Número de planilla','salario_texto'=>'Salario actual en letras','respaldo'=>'Referencia del respaldo de Planillas','iniciales'=>'Iniciales de control'] as $k=>$label):?>
+<?php foreach(['planilla'=>'Número de planilla','salario_texto'=>'Salario actual en letras','respaldo'=>'Referencia del respaldo de Planillas (opcional)','iniciales'=>'Iniciales de control'] as $k=>$label):?>
 <label class="form-label small"><?=el_e($label)?></label><input class="form-control form-control-sm mb-2" data-payroll-field="<?=el_e($k)?>" value="<?=el_e($payrollData[$k]??'')?>" <?=$k==='salario_texto'?'readonly':''?>>
+<?php if($k==='planilla'):?><small class="text-muted d-block mb-2"><?=el_e($persona['planilla_sugerida']['fuente']??'Sin número único disponible; escriba el número de planilla.')?>. Campo editable.</small><?php endif;?>
 <?php endforeach;?>
 <?php if(preg_match('/^([0-9])\1{5,}$/D',trim((string)($persona['seguro_soc']??'')))):?><p class="alert alert-warning small">Seguro Social posiblemente provisional. Verifique y corrija el registro en RRHH2029 antes de emitir.</p><?php endif;?>
 <label class="form-label small">Período solicitado</label>
