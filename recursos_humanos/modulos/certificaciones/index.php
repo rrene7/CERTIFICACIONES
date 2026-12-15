@@ -50,7 +50,7 @@ include __DIR__ . '/../../../header.php';
         <a href="panel.php" class="btn btn-outline-secondary btn-sm"><i class="fa-solid fa-list me-1"></i> Mis solicitudes</a>
       </div>
 
-      <?php if($presencialAllowed):?><div class="d-flex gap-2 mb-3"><a href="index.php" class="btn btn-sm <?=$modo==='personal'?'btn-primary':'btn-outline-primary'?>">Solicitud personal</a><a href="?modo=presencial" class="btn btn-sm <?=$modo==='presencial'?'btn-primary':'btn-outline-primary'?>">Atención presencial</a></div><?php endif;?>
+      <?php if($presencialAllowed):?><div class="d-flex gap-2 mb-3"><a href="index.php" class="btn btn-sm <?=$modo==='personal'?'btn-primary':'btn-outline-primary'?>">Solicitud personal</a><a href="?modo=presencial" class="btn btn-sm <?=$modo==='presencial'?'btn-primary':'btn-outline-primary'?>">Atención presencial</a><a href="drp_registro.php" class="btn btn-sm btn-outline-primary">Solicitud institucional DRP</a></div><?php endif;?>
       <?php if($modo==='presencial'):?>
       <fieldset><legend>Buscar peticionario por cédula</legend>
       <form method="post" action="?modo=presencial" class="d-flex gap-2"><?=csrf_input()?><input name="buscar" class="form-control" maxlength="100" required placeholder="Número de cédula tal como aparece en RRHH2029" value="<?=htmlspecialchars($busqueda,ENT_QUOTES,'UTF-8')?>"><button class="btn btn-primary">Buscar</button></form>
@@ -80,7 +80,7 @@ include __DIR__ . '/../../../header.php';
               <option value="">Seleccione...</option>
               <?php foreach (cert_catalogo_grupos() as $grupo => $tipos): ?>
               <optgroup label="<?= htmlspecialchars($grupo, ENT_QUOTES, 'UTF-8') ?>">
-                <?php foreach ($tipos as $opcion): ?>
+                <?php foreach ($tipos as $opcion): if($opcion==='DRP')continue; ?>
                   <option value="<?= htmlspecialchars($opcion, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($opcion, ENT_QUOTES, 'UTF-8') ?></option>
                 <?php endforeach; ?>
               </optgroup>
