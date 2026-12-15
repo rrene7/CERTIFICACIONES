@@ -36,18 +36,23 @@ require_once __DIR__.'/rrhh_peticionario.php';
 require_once __DIR__.'/catalogo.php';
 require_once __DIR__.'/solicitud_datos.php';
 require_once __DIR__.'/atencion_presencial.php';
-$presencial=($_POST['modo']??'personal')==='presencial';
+require_once __DIR__.'/drp.php';
+$drp=($_POST['modo']??'personal')==='drp';
+$presencial=$drp||($_POST['modo']??'personal')==='presencial';
+$drpMeta=null;
 $correo='';$medio='presencial';$actor=null;
 try {
     cert_presencial_install($conn);
     cert_solicitud_datos_install($conn);
+    if($drp)cert_drp_install($conn);
     if($presencial){
         if(!cert_presencial_allowed($conn)){http_response_code(403);exit('Atención presencial no autorizada');}
         $actor=cert_actor($conn);
         $bid=filter_var($_POST['beneficiario_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-        $peticionario=$bid?cert_presencial_person(cert_directory_db(),$bid):null;
-        $correo=trim((string)($_POST['correo_entrega']??''));
-        $medio=(string)($_POST['medio_entrega']??'');
+        $peticionario=$bid?($drp?cert_drp_person(cert_directory_db(),$bid):cert_presencial_person(cert_directory_db(),$bid)):null;
+        if($drp)$drpMeta=cert_drp_metadata($_POST);
+        $correo=$drp?'':trim((string)($_POST['correo_entrega']??''));
+        $medio=$drp?'presencial':(string)($_POST['medio_entrega']??'');
         $tel=preg_replace('/[\s()+-]/','',(string)($_POST['telefono']??''));
         if(($_POST['consentimiento']??'')!=='1'||!in_array($medio,['presencial','correo','whatsapp'],true)||strlen($correo)>254||($correo!==''&&!filter_var($correo,FILTER_VALIDATE_EMAIL))||($medio==='correo'&&$correo==='')||($medio==='whatsapp'&&!preg_match('/^(?:507)?[0-9]{8}$/D',$tel))){http_response_code(422);exit('Verifique el consentimiento y los datos de entrega.');}
     }else{
@@ -62,7 +67,9 @@ function capitalizar($texto) { return ucwords(mb_strtolower(trim($texto), 'UTF-8
 $fecha            = $_POST['fecha'] ?? '';
 $lugar            = capitalizar($_POST['lugar'] ?? '');
 $tipo             = $_POST['tipo'] ?? '';
+if(($tipo==='DRP')!==$drp){http_response_code(422);exit('DRP requiere registro institucional autorizado.');}
 $otros            = $_POST['otros'] ?? '';
+if($drp)$otros='Nota DRP '.$drpMeta['nota_recibida'].' · Control '.$drpMeta['numero_control'].' · '.mb_substr((string)$otros,0,100);
 $nombre = (string)($peticionario['nombre'] ?? '');
 $cedula = (string)($peticionario['cedula'] ?? '');
 $nss = (string)($peticionario['nss'] ?? '');
@@ -114,7 +121,7 @@ $pdf->Ln(3);
 $pdf->MultiCell(0,5,cert_text($director),0,'L');
 $pdf->Ln(4);
 $pdf->Cell(0,5,cert_text('Señor Director:'),0,1);
-$pdf->MultiCell(0,5,cert_text($presencial?'Solicitud registrada por atención presencial a petición del beneficiario indicado.':'Con muestras de respeto, solicito, de no mediar inconveniente, la siguiente certificación:'),0,'L');
+$pdf->MultiCell(0,5,cert_text($drp?'Registro interno de solicitud de la Dirección Nacional de Responsabilidad Profesional. No sustituye la nota original.':($presencial?'Solicitud registrada por atención presencial a petición del beneficiario indicado.':'Con muestras de respeto, solicito, de no mediar inconveniente, la siguiente certificación:' )),0,'L');
 $pdf->Ln(2);
 // Mantener el formulario original y agregar la selección ampliada sin aumentar su altura.
 $opcionesOriginales = [
@@ -168,7 +175,7 @@ $y=max($pdf->GetY()+3,$y+13);
 $pdf->Line(15,$y,200,$y);
 $pdf->SetXY(15,$y+2);
 $pdf->SetFont('Arial','B',11);
-$pdf->Cell(185,7,cert_text('DATOS GENERALES DEL PETICIONARIO'),0,1,'C');
+$pdf->Cell(185,7,cert_text($drp?'DATOS DEL FUNCIONARIO CONSULTADO':'DATOS GENERALES DEL PETICIONARIO'),0,1,'C');
 $y=$pdf->GetY()+3;
 cert_field($pdf,15,$y,185,'Nombre y apellido:',$nombre,36);
 $y+=9;
@@ -201,7 +208,7 @@ $y+=16;
 $pdf->SetXY(15,$y);
 $pdf->Line(15,$y+4,85,$y+4);
 $pdf->SetXY(15,$y+5);
-$pdf->Cell(70,5,cert_text('Firma del solicitante'),0,0,'C');
+$pdf->Cell(70,5,cert_text($drp?'Registro institucional':'Firma del solicitante'),0,0,'C');
 $pdf->SetXY(90,$y+5);
 $pdf->SetFont('Arial','',8);
 $pdf->MultiCell(110,4,cert_text('En caso de fallecimiento, adjuntar documentación de soporte.'),0,'R');
@@ -242,6 +249,7 @@ if($presencial){
     $s=$conn->prepare("INSERT INTO cert_atencion_presencial(solicitud_id,beneficiario_id,beneficiario_nombre,registrado_por,correo,telefono,medio,consentimiento) VALUES (?,?,?,?,?,?,?,1)");
     $s->bind_param('iisisss',$solicitud_id,$bid,$bname,$registrador,$correo,$telefono,$medio);$s->execute();$s->close();
 }
+if($drp){$s=$conn->prepare('INSERT INTO cert_drp_institucional(solicitud_id,nota_recibida,numero_control,destinatario,tratamiento,registrado_por) VALUES (?,?,?,?,?,?)');$s->bind_param('issssi',$solicitud_id,$drpMeta['nota_recibida'],$drpMeta['numero_control'],$drpMeta['destinatario'],$drpMeta['tratamiento'],$registrador);$s->execute();$s->close();}
 auditar($conn, (int)($_SESSION['usuario_id'] ?? 0), "crear_solicitud", "solicitudes_certificaciones", $solicitud_id, null);
 $conn->commit();
 }catch(Throwable $e){$conn->rollback();if(is_file($ruta_pdf))unlink($ruta_pdf);error_log('Certificaciones: registro no disponible '.get_class($e));http_response_code(503);exit('No se pudo registrar la solicitud.');}
