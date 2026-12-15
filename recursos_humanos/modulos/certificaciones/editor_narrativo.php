@@ -42,7 +42,13 @@ function cert_editor_clean(string $raw,bool $preview=false): array {
         $out[]=$item;
     }
     if(!$preview&&$total<20)throw new DomainException('Redacte el contenido de la certificación (mínimo 20 caracteres).');
-    return ['initials'=>$initials,'paragraphs'=>$out];
+    $result=['initials'=>$initials,'paragraphs'=>$out];
+    if(array_key_exists('control',$data)){
+        $v=$data['control'];
+        if(!is_string($v)||mb_strlen($v)>80||preg_match('/[\x00-\x1F{}\[\]]/u',$v))throw new DomainException('Número de control inválido.');
+        $result['control']=trim($v);
+    }
+    return $result;
 }
 function cert_editor_body(string $raw,bool $preview=false): string {
     $data=cert_editor_clean($raw,$preview);
