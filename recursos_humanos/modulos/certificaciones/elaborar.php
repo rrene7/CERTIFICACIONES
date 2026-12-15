@@ -481,7 +481,7 @@ include __DIR__.'/../../../header.php';
 <?php if($manual&&$canEdit):?>
 <style>
 .cert-sheet{box-sizing:border-box;width:100%;max-width:816px;min-height:1056px;margin:0 auto;background:white url('assets/plantilla/marca_agua.png') center 42% / 56% auto no-repeat;color:#111;padding:22px 38px 22px;box-shadow:0 2px 12px #0002;display:flex;flex-direction:column;font-family:Arial,sans-serif}
-.cert-sheet [contenteditable]{outline:none;min-height:24px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;margin:0 0 10px;padding:2px 0;border-bottom:1px solid transparent}
+.cert-sheet [contenteditable]{outline:none;min-height:24px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.15;margin:0 0 10px;padding:2px 0;border-bottom:1px solid transparent}
 .cert-sheet [contenteditable]:focus{border-bottom-color:#b1c9eb}
 .cert-sheet [contenteditable]:empty:before{content:attr(data-placeholder);color:#999;pointer-events:none}
 @media(max-width:700px){.cert-sheet{min-height:700px;padding:15px}.cert-sheet-title{font-size:16px!important}}
@@ -489,10 +489,15 @@ include __DIR__.'/../../../header.php';
 <div class="card shadow-sm mb-3"><div class="card-header bg-primary text-white">Documento editable</div>
 <div class="card-body p-2 bg-light">
 <div id="editor-toolbar" class="d-flex flex-wrap align-items-center gap-2 p-2 mb-2 bg-white border rounded sticky-top" style="top:0;z-index:5">
+<select id="editor-font" class="form-select form-select-sm w-auto" aria-label="Fuente"><option>Arial</option><option value="Times">Times New Roman</option><option value="Courier">Courier New</option></select>
+<select id="editor-spacing" class="form-select form-select-sm w-auto" aria-label="Interlineado"><option value="1">1.0</option><option value="1.15">1.15</option><option value="1.5">1.5</option><option value="2">2.0</option></select>
+<select id="editor-after" class="form-select form-select-sm w-auto" aria-label="Espacio posterior"><?php foreach([0,2,4,6] as $n):?><option value="<?=$n?>"><?=$n?> mm después</option><?php endforeach;?></select>
+<button type="button" id="editor-indent-less" class="btn btn-sm btn-outline-secondary" title="Reducir sangría">← Sangría</button><button type="button" id="editor-indent-more" class="btn btn-sm btn-outline-secondary" title="Aumentar sangría">Sangría →</button>
+<button type="button" id="editor-undo" class="btn btn-sm btn-outline-secondary">Deshacer</button><button type="button" id="editor-redo" class="btn btn-sm btn-outline-secondary">Rehacer</button>
 <select id="editor-align" class="form-select form-select-sm w-auto" aria-label="Alineación"><option value="J">Justificado</option><option value="L">Izquierda</option><option value="C">Centrado</option><option value="R">Derecha</option></select>
 <select id="editor-size" class="form-select form-select-sm w-auto" aria-label="Tamaño"><?php foreach([10,11,12,14,16] as $sz):?><option value="<?=$sz?>" <?=$sz===11?'selected':''?>><?=$sz?> pt</option><?php endforeach;?></select>
 <?php foreach(['B'=>'Negrita','I'=>'Cursiva','U'=>'Subrayado'] as $key=>$label):?><button type="button" class="btn btn-sm btn-outline-secondary" data-editor-style="<?=$key?>" aria-label="<?=$label?>" aria-pressed="false"><?=$label?></button><?php endforeach;?>
-<button type="button" id="editor-add" class="btn btn-sm btn-outline-primary">+ Párrafo</button>
+<button type="button" id="editor-bullet" class="btn btn-sm btn-outline-secondary">• Viñeta</button><button type="button" id="editor-number" class="btn btn-sm btn-outline-secondary">1. Numerar</button><button type="button" id="editor-page" class="btn btn-sm btn-outline-secondary">Salto de página</button><button type="button" id="editor-add" class="btn btn-sm btn-outline-primary">+ Párrafo</button>
 <button type="button" id="editor-remove" class="btn btn-sm btn-outline-secondary">Quitar párrafo</button>
 </div>
 <div class="cert-sheet">
@@ -505,15 +510,15 @@ include __DIR__.'/../../../header.php';
 <div style="flex:1;min-height:40px"></div>
 <img src="assets/plantilla/pie.png" alt="Pie institucional" style="width:100%;height:auto">
 </div>
-<small class="text-muted d-block mt-2">Escriba sobre la hoja. Enter crea un párrafo; Mayús+Enter conserva el mismo párrafo. El formato se aplica al párrafo activo. La vista PDF verifica la paginación definitiva.</small>
+<small class="text-muted d-block mt-2">Escriba sobre la hoja. Enter crea un párrafo; Mayús+Enter conserva el mismo párrafo. Seleccione palabras para aplicar negrita, cursiva o subrayado. Alineación y tipografía se aplican al párrafo activo. Ver PDF comprueba la paginación final.</small>
 </div></div>
 <?php endif;?>
-<div class="card shadow-sm"><div class="card-header bg-primary text-white d-flex align-items-center justify-content-between flex-wrap gap-2"><span><i class="fa-solid fa-file-pdf me-2"></i>Vista previa del documento</span><span class="small" id="cert-preview-status" role="status" aria-live="polite"><?= $canEdit?'Preparando vista previa':'Borrador guardado' ?></span></div>
+<div class="card shadow-sm <?=$manual&&$canEdit?'border-0':''?>"><div class="card-header bg-primary text-white d-flex align-items-center justify-content-between flex-wrap gap-2"><span><i class="fa-solid fa-file-pdf me-2"></i><?=$manual&&$canEdit?'Control del PDF':'Vista previa del documento'?></span><span class="small" id="cert-preview-status" role="status" aria-live="polite"><?= $canEdit?'Preparando vista previa':'Borrador guardado' ?></span></div>
 <div class="card-body p-2" style="background:#e9edf2">
-<iframe id="cert-preview-frame" title="Vista previa PDF de la certificación" referrerpolicy="no-referrer" style="display:block;width:100%;height:clamp(560px,85vh,1100px);border:0;background:white" <?php if(!$canEdit&&$draft):?>src="?id=<?=$id?>&amp;<?=$canSign&&$signaturePreview?'vista_firmante':'vista'?>=1#toolbar=0&amp;navpanes=0&amp;view=FitH"<?php endif;?>></iframe>
+<iframe id="cert-preview-frame" <?=$manual&&$canEdit?'hidden':''?> title="Vista previa PDF de la certificación" referrerpolicy="no-referrer" style="<?=$manual&&$canEdit?'display:none':'display:block'?>;width:100%;height:clamp(560px,85vh,1100px);border:0;background:white" <?php if(!$canEdit&&$draft):?>src="?id=<?=$id?>&amp;<?=$canSign&&$signaturePreview?'vista_firmante':'vista'?>=1#toolbar=0&amp;navpanes=0&amp;view=FitH"<?php endif;?>></iframe>
 <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 p-2">
 <small class="text-muted">Tamaño carta · Borrador sin validez oficial</small>
-<?php if($canEdit):?><button type="button" id="cert-refresh" class="btn btn-sm btn-outline-primary">Actualizar vista</button><a id="cert-open-preview" class="btn btn-sm btn-outline-secondary disabled" target="_blank" rel="noopener" aria-disabled="true">Abrir PDF</a><?php endif;?>
+<?php if($canEdit):?><button type="button" id="cert-refresh" class="btn btn-sm btn-outline-primary">Actualizar vista</button><a id="cert-open-preview" class="btn btn-sm btn-outline-secondary disabled" target="_blank" rel="noopener" aria-disabled="true"><?=$manual?'Ver PDF':'Abrir PDF'?></a><?php endif;?>
 </div></div></div></div></div></div>
 <?php if($canEdit):?>
 <script>
@@ -535,6 +540,7 @@ include __DIR__.'/../../../header.php';
    if(!ready)b.push('Actualice la vista previa.');
    if(!checked.checked)b.push('Marque la verificación de datos.');
    if(!reviewer.value)b.push('Seleccione el revisor.');
+   if(manual&&/\{\{|\}\}/.test(input.value))b.push('Complete las variables pendientes antes de enviar.');
    if(!validated||saved===null||!same())b.push('Guarde el borrador con los datos verificados.');
    if((structured||payroll||manual)&&!form.elements.referencia.value.trim())b.push('Ingrese la referencia de correspondencia.');
    if(structured&&(!medicionValida||stale||!form.elements.motivo.value.trim()||!form.elements.iniciales.value.trim()))b.push('Complete y verifique los datos laborales.');
@@ -577,37 +583,98 @@ include __DIR__.'/../../../header.php';
  window.addEventListener('pagehide',()=>{if(url)URL.revokeObjectURL(url);});
  if(manual){
    const root=document.getElementById('editor-paragraphs'),initials=document.getElementById('editor-initials');
-   const align=document.getElementById('editor-align'),size=document.getElementById('editor-size');
-   const toggles=[...document.querySelectorAll('[data-editor-style]')];
-   let active=null;
+   const align=document.getElementById('editor-align'),size=document.getElementById('editor-size'),font=document.getElementById('editor-font'),spacing=document.getElementById('editor-spacing'),after=document.getElementById('editor-after');
+   const toggles=[...document.querySelectorAll('[data-editor-style]')];let active=null,selectionRange=null,history=[],cursor=-1;
+   function normalizeRuns(el){
+     const runs=[];
+     function push(text,style){if(!text)return;const last=runs[runs.length-1];if(last&&last.style===style)last.text+=text;else runs.push({text,style});}
+     function walk(node,styles){
+       if(node.nodeType===3){push(node.nodeValue,styles);return;}
+       if(node.nodeType!==1)return;
+       if(node.tagName==='BR'){push('\n',styles);return;}
+       const set=new Set(styles);if(['B','STRONG'].includes(node.tagName))set.add('B');if(['I','EM'].includes(node.tagName))set.add('I');if(node.tagName==='U')set.add('U');
+       if(node.dataset.runStyle!==undefined){set.clear();for(const c of node.dataset.runStyle)set.add(c);}
+       const style=['B','I','U'].filter(c=>set.has(c)).join('');
+       if(node!==el&&['DIV','P'].includes(node.tagName)&&runs.length&&!runs[runs.length-1].text.endsWith('\n'))push('\n',style);
+       for(const child of node.childNodes)walk(child,style);
+     }
+     for(const child of el.childNodes)walk(child,el.dataset.style);
+     while(runs.length){runs[0].text=runs[0].text.trimStart();if(runs[0].text)break;runs.shift();}
+     while(runs.length){const last=runs[runs.length-1];last.text=last.text.trimEnd();if(last.text)break;runs.pop();}
+     return runs;
+   }
    function collectManual(){
-     const paragraphs=[...root.children].map(block=>({text:block.innerText.replace(/\r\n?/g,'\n').trim(),align:block.dataset.align,style:block.dataset.style,size:Number(block.dataset.size)}));
+     const paragraphs=[...root.children].map(el=>{
+       const runs=normalizeRuns(el),text=runs.map(r=>r.text).join('');
+       const row={text,align:el.dataset.align,style:el.dataset.style,size:Number(el.dataset.size)};
+       for(const k of ['font','spacing','indent','after','page'])if(el.dataset[k]!==undefined)row[k]=['indent','after'].includes(k)?Number(el.dataset[k]):k==='page'?el.dataset[k]==='true':el.dataset[k];
+       if(runs.some(r=>r.style!==row.style)||el.dataset.rich==='1')row.runs=runs;
+       return row;
+     });
      input.value=JSON.stringify({initials:initials.value.trim(),paragraphs});
      document.getElementById('editor-sheet-initials').textContent=initials.value.trim();
      document.getElementById('editor-sheet-reference').textContent=form.elements.referencia.value.trim().toUpperCase()||'Número de nota pendiente';
    }
-   function changeManual(){collectManual();input.dispatchEvent(new Event('input'));}
-   function activate(el){active=el;align.value=el.dataset.align;size.value=el.dataset.size;toggles.forEach(b=>{const on=el.dataset.style.includes(b.dataset.editorStyle);b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on));});}
-   function appearance(el){el.style.fontWeight=el.dataset.style.includes('B')?'bold':'normal';el.style.fontStyle=el.dataset.style.includes('I')?'italic':'normal';el.style.textDecoration=el.dataset.style.includes('U')?'underline':'none';el.style.textAlign=({J:'justify',L:'left',C:'center',R:'right'})[el.dataset.align];el.style.fontSize=el.dataset.size+'pt';}
-   function addManual(row={text:'',align:'J',style:'',size:11},after=null){
+   function record(){if(history[cursor]===input.value)return;history=history.slice(0,cursor+1);history.push(input.value);if(history.length>100)history.shift();cursor=history.length-1;}
+   function changed(){collectManual();record();input.dispatchEvent(new Event('input'));}
+   function activate(el){active=el;align.value=el.dataset.align;size.value=el.dataset.size;font.value=el.dataset.font||'Arial';spacing.value=el.dataset.spacing||'1.15';after.value=el.dataset.after||'2';toggles.forEach(b=>{const on=el.dataset.style.includes(b.dataset.editorStyle);b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on));});}
+   function appearance(el){
+     el.style.fontFamily=({Arial:'Arial,sans-serif',Times:'Times New Roman,serif',Courier:'Courier New,monospace'})[el.dataset.font||'Arial'];
+     el.style.fontSize=el.dataset.size+'pt';el.style.textAlign=({J:'justify',L:'left',C:'center',R:'right'})[el.dataset.align];el.style.lineHeight=el.dataset.spacing||'1.15';el.style.marginLeft=(el.dataset.indent||0)+'mm';el.style.marginBottom=(el.dataset.after||2)+'mm';el.style.borderTop=el.dataset.page==='true'?'2px dashed #8296ae':'none';
+     el.style.fontWeight=el.dataset.style.includes('B')?'bold':'normal';el.style.fontStyle=el.dataset.style.includes('I')?'italic':'normal';el.style.textDecoration='none';
+     for(const span of el.querySelectorAll('[data-run-style]'))styleSpan(span);
+     if(el.dataset.style.includes('U')&&!el.querySelector('[data-run-style]'))el.style.textDecoration='underline';
+   }
+   function styleSpan(span){const st=span.dataset.runStyle;span.style.fontWeight=st.includes('B')?'bold':'normal';span.style.fontStyle=st.includes('I')?'italic':'normal';span.style.textDecoration=st.includes('U')?'underline':'none';}
+   function setRuns(el,runs){el.replaceChildren();for(const r of runs){const span=document.createElement('span');span.dataset.runStyle=r.style;span.textContent=r.text;styleSpan(span);el.append(span);}el.dataset.rich='1';}
+   function add(row={text:'',align:'J',style:'',size:11},anchor=null){
      if(root.children.length>=60)return null;
-     const el=document.createElement('div');el.contentEditable='plaintext-only';el.setAttribute('role','textbox');el.setAttribute('aria-label','Párrafo editable');el.setAttribute('aria-multiline','true');el.dataset.placeholder='Escriba aquí…';el.dataset.align=row.align;el.dataset.style=row.style;el.dataset.size=row.size;el.textContent=row.text;
-     if(after)after.after(el);else root.append(el);
-     el.addEventListener('focus',()=>activate(el));el.addEventListener('input',changeManual);
-     el.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();const selection=window.getSelection();let tail='';if(selection.rangeCount&&el.contains(selection.getRangeAt(0).endContainer)){const range=selection.getRangeAt(0);const rest=range.cloneRange();rest.setEnd(el,el.childNodes.length);tail=rest.toString();const next=addManual({text:tail,align:el.dataset.align,style:el.dataset.style,size:Number(el.dataset.size)},el);if(next){rest.deleteContents();next.focus();changeManual();}}}});
-     el.addEventListener('paste',e=>{e.preventDefault();const text=e.clipboardData.getData('text/plain');document.execCommand('insertText',false,text);changeManual();});
+     const el=document.createElement('div');el.contentEditable='true';el.setAttribute('role','textbox');el.setAttribute('aria-label','Párrafo editable');el.setAttribute('aria-multiline','true');el.dataset.placeholder='Escriba aquí…';
+     for(const k of ['align','style','size','font','spacing','indent','after','page'])if(row[k]!==undefined)el.dataset[k]=String(row[k]);
+     if(row.runs)setRuns(el,row.runs);else el.textContent=row.text;
+     if(anchor)anchor.after(el);else root.append(el);
+     el.addEventListener('focus',()=>{if(active!==el)selectionRange=null;activate(el);});
+     el.addEventListener('input',changed);
+     el.addEventListener('keydown',e=>{
+       if((e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())){e.preventDefault();restore(e.key.toLowerCase()==='y'||e.shiftKey?1:-1);return;}
+       if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();const sel=window.getSelection();if(!sel.rangeCount)return;const range=sel.getRangeAt(0);if(!el.contains(range.endContainer))return;const rest=range.cloneRange();rest.setStart(range.endContainer,range.endOffset);rest.setEnd(el,el.childNodes.length);const frag=rest.cloneContents();const next=add({text:'',align:el.dataset.align,style:el.dataset.style,size:Number(el.dataset.size),font:el.dataset.font||'Arial',spacing:el.dataset.spacing||'1.15',indent:Number(el.dataset.indent||0),after:Number(el.dataset.after||2)},el);if(next){next.replaceChildren(frag);if(el.dataset.rich==='1')next.dataset.rich='1';rest.deleteContents();range.deleteContents();next.focus();changed();}}
+     });
+     el.addEventListener('paste',e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'));changed();});
+     el.addEventListener('drop',e=>e.preventDefault());
      appearance(el);return el;
    }
+   function restore(dir){const n=cursor+dir;if(n<0||n>=history.length)return;cursor=n;const data=JSON.parse(history[n]);root.replaceChildren();initials.value=data.initials;data.paragraphs.forEach(r=>add(r));if(!root.children.length)add();activate(root.firstElementChild);selectionRange=null;collectManual();input.dispatchEvent(new Event('input'));}
+   document.addEventListener('selectionchange',()=>{const sel=window.getSelection();if(sel.rangeCount&&active&&active.contains(sel.anchorNode)&&active.contains(sel.focusNode))selectionRange=sel.getRangeAt(0).cloneRange();});
+   function update(k,v){if(!active)return;active.dataset[k]=String(v);appearance(active);changed();}
+   align.onchange=()=>update('align',align.value);size.onchange=()=>update('size',size.value);font.onchange=()=>update('font',font.value);spacing.onchange=()=>update('spacing',spacing.value);after.onchange=()=>update('after',after.value);
+   toggles.forEach(b=>{b.onmousedown=e=>e.preventDefault();b.onclick=()=>{
+     if(!active)return;const k=b.dataset.editorStyle;
+     if(selectionRange&&!selectionRange.collapsed&&active.contains(selectionRange.commonAncestorContainer)){
+       const r=selectionRange;const before=document.createRange();before.selectNodeContents(active);before.setEnd(r.startContainer,r.startOffset);
+       const start=before.toString().length,end=start+r.toString().length;
+       const all=normalizeRuns(active);const full=all.map(t=>t.text).join('');
+       // Trimmed serialized text may differ from the DOM at its outer edges.
+       const shift=active.textContent.length-active.textContent.trimStart().length;
+       const lo=Math.max(0,start-shift),hi=Math.min(full.length,end-shift);
+       let pos=0;const parts=[];let selected=[];
+       for(const run of all){const a=pos,b=pos+run.text.length;pos=b;const l=Math.max(a,lo),h=Math.min(b,hi);if(h<=l){parts.push({...run,selected:false});continue;}if(l>a)parts.push({text:run.text.slice(0,l-a),style:run.style,selected:false});const mid={text:run.text.slice(l-a,h-a),style:run.style,selected:true};parts.push(mid);selected.push(mid);if(h<b)parts.push({text:run.text.slice(h-a),style:run.style,selected:false});}
+       if(selected.length){const remove=selected.every(t=>t.style.includes(k));for(const t of selected){const set=new Set(t.style);if(remove)set.delete(k);else set.add(k);t.style=['B','I','U'].filter(c=>set.has(c)).join('');}setRuns(active,parts);selectionRange=null;appearance(active);changed();return;}
+     }
+     const styles=new Set(active.dataset.style);if(styles.has(k))styles.delete(k);else styles.add(k);active.dataset.style=['B','I','U'].filter(v=>styles.has(v)).join('');for(const span of active.querySelectorAll('[data-run-style]')){const set=new Set(span.dataset.runStyle);if(styles.has(k))set.add(k);else set.delete(k);span.dataset.runStyle=['B','I','U'].filter(v=>set.has(v)).join('');}appearance(active);activate(active);changed();
+   };});
    const initial=<?=json_encode($manualData['paragraphs'],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
-   if(initial.length)initial.forEach(row=>addManual(row));else addManual();
-   activate(root.firstElementChild);
-   align.onchange=()=>{if(active){active.dataset.align=align.value;appearance(active);changeManual();}};
-   size.onchange=()=>{if(active){active.dataset.size=size.value;appearance(active);changeManual();}};
-   toggles.forEach(b=>b.onclick=()=>{if(!active)return;const k=b.dataset.editorStyle;const styles=new Set(active.dataset.style);if(styles.has(k))styles.delete(k);else styles.add(k);active.dataset.style=['B','I','U'].filter(v=>styles.has(v)).join('');appearance(active);activate(active);changeManual();});
-   initials.addEventListener('input',changeManual);form.elements.referencia.addEventListener('input',collectManual);
-   document.getElementById('editor-add').onclick=()=>{const next=addManual(undefined,active);if(next){next.focus();changeManual();}};
-   document.getElementById('editor-remove').onclick=()=>{if(!active)return;if(active.innerText.trim()&&!confirm('¿Quitar este párrafo?'))return;const next=active.previousElementSibling||active.nextElementSibling;active.remove();active=next||addManual();active.focus();changeManual();};
-   collectManual();
+   if(initial.length)initial.forEach(r=>add(r));else add();activate(root.firstElementChild);
+   initials.addEventListener('input',changed);form.elements.referencia.addEventListener('input',collectManual);
+   document.getElementById('editor-add').onclick=()=>{const next=add(undefined,active);if(next){next.focus();changed();}};
+   document.getElementById('editor-remove').onclick=()=>{if(!active)return;if(active.innerText.trim()&&!confirm('¿Quitar este párrafo?'))return;const next=active.previousElementSibling||active.nextElementSibling;active.remove();active=next||add();active.focus();changed();};
+   document.getElementById('editor-indent-less').onclick=()=>update('indent',Math.max(0,Number(active.dataset.indent||0)-5));
+   document.getElementById('editor-indent-more').onclick=()=>update('indent',Math.min(20,Number(active.dataset.indent||0)+5));
+   function prefix(t){if(!active)return;active.prepend(document.createTextNode(t));update('indent',Math.max(5,Number(active.dataset.indent||0)));} 
+   document.getElementById('editor-bullet').onclick=()=>prefix('• ');
+   document.getElementById('editor-number').onclick=()=>{let n=1;for(let p=active.previousElementSibling;p&&/^\d+\.\s/.test(p.innerText);p=p.previousElementSibling)n++;prefix(n+'. ');};
+   document.getElementById('editor-page').onclick=()=>{if(active)update('page',active.dataset.page!=='true');};
+   document.getElementById('editor-undo').onclick=()=>restore(-1);document.getElementById('editor-redo').onclick=()=>restore(1);
+   collectManual();record();
  }
  if(payroll){
    const tbody=document.getElementById('payroll-rows');
