@@ -5,6 +5,7 @@ require_once __DIR__.'/../../../db.php';
 require_once __DIR__.'/flujo.php';
 require_once __DIR__.'/atencion_presencial.php';
 require_once __DIR__.'/drp.php';
+require_once __DIR__.'/rrhh_ficha_css.php';
 require_once __DIR__.'/solicitud_datos.php';
 require_once __DIR__.'/rrhh_calculo_vigente.php';
 require_once __DIR__.'/rrhh_mnj_ultimo.php';
@@ -51,6 +52,7 @@ try {
  }
  $drp=$r['tipo_certificacion']==='DRP';$drpMeta=null;
  if($drp){cert_drp_install($conn);$drpMeta=cert_drp_get($conn,$id);if(!$drpMeta||!$presencial){http_response_code(422);exit('DRP requiere una solicitud institucional vinculada.');}$manual=true;}
+ $ficha=$r['tipo_certificacion']==='Ficha CSS';if($ficha)$manual=true;
  $datosSolicitud=cert_solicitud_datos_get($conn,$id);
  $siacap=$r['tipo_certificacion']==='SIACAP';
  $payroll=$r['tipo_certificacion']==='Desglose salarial';
@@ -97,12 +99,12 @@ try {
  // No deducir identidad del solicitante a partir de una posición histórica sin vinculación estable.
  if($presencial){$link=['employee_id'=>(int)$presencial['beneficiario_id']];}else{$s=$conn->prepare('SELECT employee_id FROM cert_identidades WHERE usuario_id=?');$owner=(int)$r['usuario_id'];$s->bind_param('i',$owner);$s->execute();$link=$s->get_result()->fetch_assoc();$s->close();}
  if($link){
-   $pdo=cert_directory_db();$q=$pdo->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango,r.rank_group,s.name AS estado_rrhh,s.is_active,s.is_inactive,s.is_vacant,e.document_number cedula,e.social_security seguro_soc,e.sex,e.hire_date,e.rehire_date,e.recognized_service_start_date,e.current_moi_unit_id".($payroll?',e.salary AS salario_actual':'')." FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id LEFT JOIN statuses s ON s.id=e.status_id WHERE e.id=? AND e.is_position_placeholder=0");
+   $pdo=cert_directory_db();$q=$pdo->prepare("SELECT CONCAT_WS(' ',e.first_name,e.last_name) nombre,e.legacy_position posicion,r.name rango,r.rank_group,s.name AS estado_rrhh,s.is_active,s.is_inactive,s.is_vacant,e.document_number cedula,e.social_security seguro_soc,e.sex,e.hire_date,e.rehire_date,e.recognized_service_start_date,e.current_moi_unit_id".(($payroll||$ficha)?',e.salary AS salario_actual':'')." FROM employees e LEFT JOIN ranks r ON r.id=e.rank_id LEFT JOIN statuses s ON s.id=e.status_id WHERE e.id=? AND e.is_position_placeholder=0");
    $q->execute([$link['employee_id']]);$persona=$q->fetch();
    if($persona){
       $persona['dependencia']=cert_rrhh_dependencia($pdo,(int)$persona['current_moi_unit_id']);
       if($drp){$persona['drp_institucional']=$drpMeta;$persona['drp_accion']=cert_drp_action($pdo,(int)$link['employee_id'],(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d'));}
-      if($payroll)$persona['planilla_sugerida']=cert_payroll_number($pdo,(int)$link['employee_id']);
+      if($payroll||$ficha)$persona['planilla_sugerida']=cert_payroll_number($pdo,(int)$link['employee_id']);
       $hire=$persona['hire_date']??'';
       if(is_string($hire)&&preg_match('/^\d{4}-\d{2}-\d{2}$/D',$hire)){
           [$y,$m,$d]=array_map('intval',explode('-',$hire));
@@ -378,7 +380,7 @@ try {
  if(is_string($savedContent)&&preg_match('~^\[\[REF:([A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4})\]\]\n\n~',$savedContent,$rm)){
     $savedReference=$rm[1];$savedContent=substr($savedContent,strlen($rm[0]));
  }
- $manualData=$manualSaved??($drp&&$persona?cert_drp_seed($persona,$drpMeta):null)??['initials'=>'','paragraphs'=>[['text'=>'','align'=>'J','style'=>'','size'=>11]]];
+ $manualData=$manualSaved??($drp&&$persona?cert_drp_seed($persona,$drpMeta):null)??($ficha&&$persona?cert_ficha_seed($persona):null)??['initials'=>'','paragraphs'=>[['text'=>'','align'=>'J','style'=>'','size'=>11]]];
  if($manual&&$error){try{$manualData=cert_editor_clean((string)($_POST['contenido']??''),true);}catch(DomainException $ex){}}
  $payrollSaved=$payroll?cert_payroll_extract($draft['contenido']??null):null;
  $payrollData=$payrollSaved??[];
@@ -472,7 +474,7 @@ include __DIR__.'/../../../header.php';
 <button name="accion" value="corregir" class="btn btn-sm btn-outline-secondary w-100">Devolver al analista</button></form>
 <?php else:?><p class="small text-muted">No existe un borrador guardado.</p><?php endif;?>
 <?php else:?><p class="small text-muted">Hoja institucional común. <?php if($initial!==null):?>Formato preliminar cargado automáticamente. Los campos entre dobles llaves requieren información verificada antes de enviar.<?php else:?>Formato específico pendiente de recepción.<?php endif;?> El PDF no tiene validez oficial.</p>
-<?php if($canEdit&&!$drp):?><div class="border rounded p-2 mb-3"><label class="small fw-semibold d-block mb-1">Modalidad de elaboración</label><div class="d-flex flex-wrap gap-2"><a class="btn btn-sm <?=$manual?'btn-outline-secondary':'btn-primary'?>" href="?id=<?=$id?>&amp;modalidad_editor=automatico" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Plantilla automática</a><a class="btn btn-sm <?=$manual?'btn-primary':'btn-outline-secondary'?>" href="?id=<?=$id?>&amp;modalidad_editor=manual" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Editor narrativo</a></div><small class="text-muted">La modalidad queda registrada al guardar. Los controles de revisión y firma se mantienen.</small></div><?php endif;?>
+<?php if($canEdit&&!$drp&&!$ficha):?><div class="border rounded p-2 mb-3"><label class="small fw-semibold d-block mb-1">Modalidad de elaboración</label><div class="d-flex flex-wrap gap-2"><a class="btn btn-sm <?=$manual?'btn-outline-secondary':'btn-primary'?>" href="?id=<?=$id?>&amp;modalidad_editor=automatico" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Plantilla automática</a><a class="btn btn-sm <?=$manual?'btn-primary':'btn-outline-secondary'?>" href="?id=<?=$id?>&amp;modalidad_editor=manual" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Editor narrativo</a></div><small class="text-muted">La modalidad queda registrada al guardar. Los controles de revisión y firma se mantienen.</small></div><?php endif;?>
 <?php if($structured&&$canEdit&&!$siacap&&!$manual):?><form method="post" class="border rounded p-2 mb-3"><?=csrf_input()?><label class="form-label small fw-semibold">Alcance de certificación laboral</label><div class="d-flex gap-2"><select class="form-select form-select-sm" name="alcance"><option value="completo" <?=(!$ultimo&&!$narrativa)?'selected':''?>>Historial laboral completo</option><?php if($isMnj):?><option value="ultimo" <?=$ultimo?'selected':''?>>Último nombramiento (intervalo calendario)</option><?php endif;?><option value="narrativa" <?=$narrativa?'selected':''?>>Historial laboral narrativo</option></select><button class="btn btn-sm btn-outline-primary" name="accion" value="cambiar_alcance">Aplicar</button></div><small class="text-muted">Al cambiar la modalidad, vuelva a validar y guardar el borrador.</small></form><?php endif;?>
 <?php if($narrativa):?><div class="alert <?=$medicionValida?'alert-info':'alert-warning'?> small"><?=$medicionValida?'Narrativa de acciones registradas. Verifique todos los actos y su respaldo antes de validar.':'No se pudo corroborar la trayectoria documental.'?></div><?php endif;?><?php if($ultimo):?><div class="alert <?=$medicionValida?'alert-info':'alert-warning'?> small">Último nombramiento: <?=$medicionValida?'fechas registradas verificadas. No certifica tiempo efectivo ni continuidad.':'No se pudo corroborar el último nombramiento.'?><?php if(!empty($persona['ultimo_nombramiento'])):?> Inicio: <?=el_e(cert_mnj_fecha($persona['ultimo_nombramiento']['inicio']))?>.<?php endif;?></div><?php endif;?>
 <?php if($bajaCandidata):?><div class="small text-muted mb-2">Salida según acción RRHH: <strong><?=el_e(cert_mnj_fecha($bajaCandidata['fecha_baja']))?></strong> · <?=el_e($bajaCandidata['accion'])?>.<?php if($bajaCandidata['fecha_estado']!==$bajaCandidata['fecha_baja']):?> Fecha administrativa: <?=el_e($bajaCandidata['fecha_estado']??'No registrada')?>.<?php endif;?></div><?php endif;?>
@@ -492,7 +494,19 @@ include __DIR__.'/../../../header.php';
  <label class="form-check small mb-2"><input type="checkbox" class="form-check-input" id="drp-confirmar"> Verifiqué estos datos con el respaldo institucional.</label>
  <button type="button" id="drp-aplicar" class="btn btn-sm btn-outline-primary w-100">Aplicar al documento</button><div id="drp-aviso" class="small text-muted mt-1" role="status"></div></details>
  <?php endif;?>
- <label class="form-label small" for="editor-initials">Iniciales de control</label>
+ <?php if($ficha&&$persona):?>
+<details class="border rounded p-2 mb-3" open><summary class="small fw-semibold">Datos de licencia y retorno a planilla</summary>
+<small class="text-muted d-block my-2">Verifique los datos con Planillas y el expediente. No se presume el pago de cotizaciones.</small>
+<?php foreach(['licencias'=>'Tipo de licencia','causa'=>'Causa de licencia','planilla'=>'Planilla (si falta)','referencia_verificada'=>'Referencia normativa vigente verificada'] as $k=>$label):?>
+<label class="small"><?=el_e($label)?></label><input id="ficha-<?=$k?>" class="form-control form-control-sm mb-2" maxlength="180" value="<?=$k==='planilla'?el_e($persona['planilla_sugerida']['numero']??''):''?>">
+<?php endforeach;?>
+<label class="small">Quincena de retorno</label><select id="ficha-quincena" class="form-select form-select-sm mb-2"><option value="">Seleccione</option><option>primera</option><option>segunda</option></select>
+<label class="small">Mes de retorno</label><select id="ficha-mes_retorno" class="form-select form-select-sm mb-2"><option value="">Seleccione</option><?php foreach(['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'] as $m):?><option><?=el_e($m)?></option><?php endforeach;?></select>
+<label class="small">Año de retorno</label><input id="ficha-anio_retorno" type="number" min="1900" max="<?=el_e(substr($today,0,4))?>" class="form-control form-control-sm mb-2">
+<label class="form-check small mb-2"><input id="ficha-confirmar" type="checkbox" class="form-check-input"> Verifiqué el respaldo y la referencia normativa.</label>
+<button id="ficha-aplicar" type="button" class="btn btn-sm btn-outline-primary w-100">Aplicar al documento</button><div id="ficha-aviso" class="small text-muted mt-2" role="status"></div></details>
+<?php endif;?>
+<label class="form-label small" for="editor-initials">Iniciales de control</label>
 <input id="editor-initials" class="form-control form-control-sm mb-2" maxlength="40" value="<?=el_e($manualData['initials'])?>">
 <input type="hidden" name="contenido" value="">
 <?php elseif($structured&&$canEdit):?>
@@ -744,6 +758,25 @@ include __DIR__.'/../../../header.php';
      }
      changed();msg.textContent=count?'Datos aplicados. Revise el documento y guarde el borrador.':'No hay marcadores coincidentes. Edite directamente la hoja si necesita corregir datos ya escritos.';
      checked.checked=false;sync();
+   };
+   <?php endif;?>
+   <?php if($ficha&&$persona):?>
+   document.getElementById('ficha-aplicar').onclick=()=>{
+     const get=k=>document.getElementById('ficha-'+k),msg=get('aviso');
+     if(!get('confirmar').checked){msg.textContent='Confirme la revisión del respaldo.';return;}
+     const replacements=[];
+     for(const k of ['licencias','causa','planilla','referencia_verificada','quincena','mes_retorno','anio_retorno']){
+       const el=get(k),v=el.value.trim();
+       if(!v)continue;
+       if(!el.checkValidity()||/[{}\[\]\x00-\x1f]/.test(v)){msg.textContent='Revise '+k;return;}
+       replacements.push(['{{'+k+'}}',v]);
+     }
+     const months=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+     const y=get('anio_retorno').value,m=months.indexOf(get('mes_retorno').value)+1;
+     if(y&&m&&y+'-'+String(m).padStart(2,'0')><?=json_encode(substr($today,0,7))?>){msg.textContent='El retorno no puede corresponder a un mes futuro.';return;}
+     let count=0;
+     for(const el of root.children){const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=walker.nextNode()){let t=n.nodeValue;for(const [a,b] of replacements)if(t.includes(a)){t=t.split(a).join(b);count++;}n.nodeValue=t;}}
+     changed();checked.checked=false;sync();msg.textContent=count?'Datos aplicados. Revise la hoja y guarde.':'No quedan marcadores coincidentes; puede editar directamente la hoja.';
    };
    <?php endif;?>
    collectManual();record();
