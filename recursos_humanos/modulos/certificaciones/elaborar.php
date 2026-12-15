@@ -51,6 +51,11 @@ try {
  $datosSolicitud=cert_solicitud_datos_get($conn,$id);
  $siacap=$r['tipo_certificacion']==='SIACAP';
  $payroll=$r['tipo_certificacion']==='Desglose salarial';
+ $editAutomatic=$canEdit&&!$payroll&&$_SERVER['REQUEST_METHOD']==='POST'&&($_POST['accion']??'')==='editar_documento'&&($_POST['modalidad_editor']??'')==='automatico';
+ if($editAutomatic){
+    if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
+    $manual=true;
+ }
  $inactive=$siacap||in_array($r['tipo_certificacion'],['Policía inactivo','MNJ inactivo'],true);
  $structured=$siacap||in_array($r['tipo_certificacion'],['Policía activo','Policía inactivo','MNJ activo','MNJ inactivo'],true);
  $isMnj=in_array($r['tipo_certificacion'],['MNJ activo','MNJ inactivo'],true);
@@ -214,11 +219,11 @@ try {
     }
     if($cutoff!=='')$initial=str_replace(' en la institución.',' en la institución, según cálculo de RRHH al '.substr($cutoff,8,2).'/'.substr($cutoff,5,2).'/'.substr($cutoff,0,4).'.',$initial);
  }
- $build=function(array $post,bool $previewOnly=false)use($structured,$initial,$today,$siacap,$payroll,$persona,$manual): string {
+ $build=function(array $post,bool $previewOnly=false,bool $fromAutomatic=false)use($structured,$initial,$today,$siacap,$payroll,$persona,$manual): string {
     $ref=strtoupper(trim((string)($post['referencia']??'')));
     if($ref!==''&&(!preg_match('~^[A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4}$~D',$ref)||substr($ref,-4)!==substr($today,0,4)))throw new DomainException('Referencia inválida. Use DIRECCION/DEP-006/AÑO actual.');
     $prefix=$ref!==''?'[[REF:'.$ref."]]\n\n":'';
-    if($manual)return $prefix.cert_editor_body((string)($post['contenido']??''),$previewOnly);
+    if($manual&&!$fromAutomatic)return $prefix.cert_editor_body((string)($post['contenido']??''),$previewOnly);
     if($payroll){
         if(!$persona)throw new DomainException('Identidad RRHH no disponible.');
         $raw=(string)($post['contenido']??'');
@@ -306,7 +311,7 @@ try {
        header('Location: panel.php?tab=revisor&ok=1');exit;
     }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){error_log('Certificaciones: revisión '.get_class($e));$error='No se pudo registrar la revisión.';}
  }
- if($_SERVER['REQUEST_METHOD']==='POST'&&$canEdit){
+ if($_SERVER['REQUEST_METHOD']==='POST'&&$canEdit&&!$editAutomatic){
     if(!$canEdit||!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
     $body='';$action=(string)($_POST['accion']??'');$target=(int)($_POST['revisor']??0);$version=(int)($_POST['version']??0);
     try{
@@ -380,6 +385,27 @@ try {
     if(preg_match('/^Iniciales de control: (.*)$/m',$draft['contenido'],$m)&&!cert_formato_pendiente($m[1]))$iniciales=$m[1];
  }
  if($structured&&$error){$motivo=(string)($_POST['motivo']??'');$iniciales=(string)($_POST['iniciales']??'');}
+ if($editAutomatic){
+    // Transferir el texto que se está viendo, sin guardar ni modificar la solicitud.
+    try{
+       $seedPost=$_POST;$seedPost['referencia']='';
+       $seed=$build($seedPost,true,true);
+       $seed=preg_replace('/\n\nAtentamente,\n\nFirmante institucional pendiente de asignación\.\n\nIniciales de control: [^\n]*$/u','',$seed);
+       $paragraphs=[];
+       if($siacap)$paragraphs[]=['text'=>'SIACAP','align'=>'C','style'=>'B','size'=>12];
+       elseif(!$structured&&!in_array($r['tipo_certificacion'],['Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación','DRP','Ficha CSS','Prestaciones CSS'],true)&&!preg_match('/^Certificación de puntajes/u',$r['tipo_certificacion']))$paragraphs[]=['text'=>$r['tipo_certificacion'],'align'=>'C','style'=>'B','size'=>12];
+       foreach(preg_split('/\R{2,}/u',trim($seed)) as $paragraph){
+          $text=trim($paragraph);if($text==='')continue;
+          $center=in_array(mb_strtoupper($text,'UTF-8'),['A QUIEN CONCIERNE:','CERTIFICA:'],true);
+          $paragraphs[]=['text'=>$text,'align'=>$center?'C':'J','style'=>$center?'B':'','size'=>11];
+       }
+       if(!$paragraphs)$paragraphs[]=['text'=>'','align'=>'J','style'=>'','size'=>11];
+       $manualData=cert_editor_clean(json_encode(['initials'=>trim((string)($_POST['iniciales']??'')),'paragraphs'=>$paragraphs],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),true);
+       $reference=trim((string)($_POST['referencia']??''));
+       $revisorPreferido=(int)($_POST['revisor']??0);
+       $validated=false;
+    }catch(DomainException $ex){$error='No se pudo trasladar el documento: '.$ex->getMessage();$validated=false;}
+ }
  $revisores=$canEdit?cert_directory_role($conn,'revisor'):[];
  $firmantes=$canReview?array_values(array_filter(cert_directory_role($conn,'firmante'),static fn($f)=>(int)$f['employee_id']!==$eid&&(int)$f['employee_id']!==(int)$r['analista_id'])):[];
  $history=[];
@@ -395,7 +421,7 @@ if($canSign)$certSensitivePage=true;
 include __DIR__.'/../../../header.php';
 ?>
 <div class="container py-3" style="max-width:1500px">
-<div class="d-flex justify-content-between align-items-center mb-3"><div><h4 style="color:#003366"><?= $canEdit?'Elaborar certificación':($canSign?'Revisar para firma':'Revisar borrador') ?></h4><small class="text-muted">Solicitud #<?=$id?> · <?=el_e($r['tipo_certificacion'])?></small></div><a href="panel.php?tab=<?=$canEdit?'analista':($canSign?'firmante':'revisor')?>" class="btn btn-sm btn-outline-secondary">Volver</a></div>
+<div class="d-flex justify-content-between align-items-center mb-3"><div><h4 style="color:#003366"><?= $canEdit?'Elaborar certificación':($canSign?'Revisar para firma':'Revisar borrador') ?></h4><small class="text-muted">Solicitud #<?=$id?> · <?=el_e($r['tipo_certificacion'])?></small></div><div class="d-flex gap-2 align-items-center"><?php if($canEdit&&!$manual&&!$payroll):?><button type="submit" form="cert-editor" name="accion" value="editar_documento" formnovalidate class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-pen me-1"></i>Editar</button><?php endif;?><a href="panel.php?tab=<?=$canEdit?'analista':($canSign?'firmante':'revisor')?>" class="btn btn-sm btn-outline-secondary">Volver</a></div></div>
 <?php if($error):?><div class="alert alert-warning py-2"><?=el_e($error)?></div><?php elseif(isset($_GET['ok'])):?><div class="alert alert-success py-2">Borrador guardado.</div><?php endif;?>
 <div class="row g-3"><div class="<?=$manual&&$canEdit?'col-lg-3 order-lg-2':'col-lg-4'?>"><div class="row g-3"><div class="col-12"><div class="card mb-3"><?php if($manual&&$canEdit):?><details><summary class="p-2 bg-light small fw-semibold">Datos del funcionario y solicitud</summary><?php endif;?><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><div class="small text-muted mb-2"><?=$presencial?'Atención presencial · Registrado por ID '.(int)$presencial['registrado_por'].' · Entrega: '.el_e($presencial['medio']):'Solicitud personal'?></div><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><hr><strong>Información laboral</strong><?php if($inactive):?><p class="mb-1">Estado RRHH: <?=el_e($persona['estado_rrhh']??'No disponible')?></p><p class="mb-1">Fecha de jubilación registrada: <?=el_e($persona['fecha_jubilacion']??'No disponible')?></p><small class="text-muted d-block mb-2">La fecha de jubilación no equivale necesariamente a la fecha efectiva de baja.</small><?php $hl=$persona['historial_laboral']??[];?><p class="mb-1">Salida registrada: <?=el_e($persona['fechas_baja']['hasta']??(isset($bajaCandidata['fecha_baja'])?cert_mnj_fecha($bajaCandidata['fecha_baja']):'Pendiente de verificar'))?></p><?php if(empty($persona['fechas_baja'])&&empty($persona['ultimo_nombramiento'])&&!$narrativa):?><p class="text-warning small">La fecha de salida se toma de la última acción válida de separación; el cálculo debe cerrar en esa fecha.</p><?php endif;?><p class="mb-1">Categoría: <?=el_e(match($hl['categoria']??null){'police'=>'Policial','mnj'=>'MNJ',default=>'Por verificar'})?></p><p class="mb-1">Fecha del estado: <?=el_e($hl['fecha_estado']??'No disponible')?></p><?php foreach(($hl['advertencias']??[]) as $av):?><?php if($av==='Sin períodos laborales registrados o accesibles; revisar historial.'&&(!empty($persona['fechas_baja'])&&!empty($persona['medicion_servicio']['periods'])||!empty($persona['ultimo_nombramiento'])))continue;?><p class="small text-warning mb-1"><?=el_e($av)?></p><?php endforeach;?><details class="mb-2"><summary>Historial laboral (referencial)</summary><?php foreach(($hl['periodos']??[]) as $periodo):?><div class="border-bottom py-1"><?=el_e($periodo['employment_kind'])?> · <?=el_e($periodo['start_date'])?> — <?=el_e($periodo['end_date']??'Abierto')?> · <?=el_e($periodo['accion']??'Sin acción vinculada')?></div><?php endforeach;?><?php foreach(($hl['acciones']??[]) as $accion):?><div class="border-bottom py-1"><?=el_e($accion['action_date'])?> · <?=el_e($accion['codigo'])?> · <?=el_e($accion['accion'])?></div><?php endforeach;?></details><?php endif;?><?php if($payroll):?><p class="mb-1">Salario actual: B/. <?=el_e($persona['salario_actual']??'Pendiente')?></p><small class="text-muted">Detalle mensual según respaldo de Planillas.</small><?php elseif($narrativa):?><p class="mb-1">Narrativa documental: <?=count($persona['narrativa_laboral']['acciones']??[])?> acciones esenciales.</p><p class="small text-muted">No determina tiempo efectivo ni continuidad.</p><?php elseif($ultimo):?><p class="mb-1">Último nombramiento: <?=el_e(isset($persona['ultimo_nombramiento']['inicio'])?cert_mnj_fecha($persona['ultimo_nombramiento']['inicio']):'Pendiente')?></p><p class="small text-muted">Intervalo calendario; no equivale a servicio efectivo.</p><?php if(!empty($persona['ultimo_nombramiento'])):?><p class="mb-1">Duración calendario: <strong><?=el_e($persona['ultimo_nombramiento']['duracion_calendario'])?></strong></p><?php endif;?><?php else:?><p class="mb-1">Ingreso: <?=el_e($persona['fecha_inicio']??'Pendiente')?></p><p class="mb-1">Tiempo calculado: <?=el_e($persona['tiempo_laborado']??'Pendiente')?></p><p class="mb-1">Servicio: <?=el_e($persona['tipo_servicios']??'Pendiente')?></p><p class="mb-1">Fecha del cálculo: <?=el_e($persona['medicion_servicio']['calculated_at']??'Sin medición disponible')?></p><?php if(!empty($persona['error_calculo'])):?><div class="alert alert-warning small py-2"><?=el_e($persona['error_calculo'])?></div><?php else:?><small class="text-success">Cálculo en tiempo real desde RRHH2029 · Solo lectura.</small><?php endif;?><?php endif;?><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div><?php if($manual&&$canEdit):?></details><?php endif;?></div></div>
 <div class="col-12"><div class="card"><div class="card-header bg-primary text-white py-2"><?=$canSign?'Control de firma':($canReview?'Control de revisión':'Borrador de certificación')?></div><div class="card-body">
