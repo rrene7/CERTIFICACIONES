@@ -55,6 +55,16 @@ function cert_drp_action(PDO $pdo,int $id,string $today): array {
         return $a;
     }catch(PDOException $e){error_log('DRP: consulta de acciones no disponible; verificar permisos SELECT');return [];}
 }
+function cert_drp_cedula_candidate(string $raw): string {
+    if(preg_match('/^\s*(\d{2})\s+(\d{1,4})(\d{5})\s*$/D',$raw,$m))
+        return (int)$m[1].'-'.(int)$m[2].'-'.(int)$m[3];
+    return $raw;
+}
+function cert_drp_date_text(string $date): string {
+    if(!cert_labor_date($date))return $date;
+    $m=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+    return (int)substr($date,8,2).' de '.$m[(int)substr($date,5,2)-1].' de '.substr($date,0,4);
+}
 function cert_drp_seed(array $p,array $meta): array {
     $name=(string)($p['nombre']??'{{nombre}}');$cedula=(string)($p['cedula']??'{{cedula}}');
     // Mostrar identidad exactamente como RRHH hasta corroborar la representación de la cédula.
@@ -62,7 +72,7 @@ function cert_drp_seed(array $p,array $meta): array {
     if((int)($p['is_active']??0)===1&&(int)($p['is_inactive']??0)===0){
         $statement="$name, con cédula de identidad personal No. $cedula, registra estatus activo en nuestra institución, con el rango o cargo de ".($p['rango']?:'{{rango}}').'.';
     }elseif((int)($p['is_inactive']??0)===1){
-        $date=isset($a['action_date'])?cert_mnj_fecha($a['action_date']):'{{fecha_efectiva_baja}}';
+        $date=isset($a['action_date'])?cert_drp_date_text($a['action_date']):'{{fecha_efectiva_baja}}';
         $reason=$a['accion']??'{{motivo_baja}}';
         $ogd=trim((string)($a['ogd_number']??''))?:'{{numero_ogd}}';
         $statement="$name, con cédula de identidad personal No. $cedula, registra estatus inactivo en nuestra institución a partir del $date, por $reason, según Orden General del Día No. $ogd, del {{anio_ogd_verificado}}.";
@@ -71,11 +81,11 @@ function cert_drp_seed(array $p,array $meta): array {
     }
     $rows=[
       ['text'=>$meta['tratamiento']."\n".$meta['destinatario']."\nDirector Nacional de Responsabilidad Profesional\nEn su despacho.",'align'=>'L','style'=>'','size'=>11],
-      ['text'=>'Respetado(a) Director(a):','align'=>'L','style'=>'','size'=>11],
-      ['text'=>'Me dirijo a usted con la finalidad de saludarlo y dar respuesta a la Nota '.$meta['nota_recibida'].', control No. '.$meta['numero_control'].', mediante la cual solicita el estatus laboral de un miembro de la institución.','align'=>'J','style'=>'','size'=>11],
+      ['text'=>'Respetado(a) '.$meta['tratamiento'].' '.(preg_split('/\s+/u',trim($meta['destinatario']))[count(preg_split('/\s+/u',trim($meta['destinatario'])))-1]).':','align'=>'L','style'=>'','size'=>11],
+      ['text'=>'Me dirijo a usted con la finalidad de saludarlo, a la vez desearle éxito en tan delicadas funciones que desempeña; ocasión que aprovecho para dar respuesta a la Nota '.$meta['nota_recibida'].', donde solicitó el estatus laboral de un (1) miembro de la institución, con las siguientes generales que detallo a continuación:','align'=>'J','style'=>'','size'=>11],
       ['text'=>'En ese sentido, según los registros del Sistema de Recursos Humanos, le podemos CERTIFICAR que:','align'=>'J','style'=>'','size'=>11],
       ['text'=>$statement,'align'=>'J','style'=>'','size'=>11],
       ['text'=>'Agradeciendo de antemano su gentil atención, se suscribe de usted,','align'=>'J','style'=>'','size'=>11],
     ];
-    return ['initials'=>'','paragraphs'=>$rows];
+    return ['initials'=>'','paragraphs'=>$rows,'control'=>$meta['numero_control']];
 }
