@@ -358,6 +358,7 @@ try {
  $payrollSaved=$payroll?cert_payroll_extract($draft['contenido']??null):null;
  $payrollData=$payrollSaved??[];
  if($payroll&&$error){$tmp=json_decode((string)($_POST['contenido']??''),true);if(is_array($tmp))$payrollData=$tmp;}
+ if($payroll)$payrollData['salario_texto']=cert_payroll_salary_words($persona['salario_actual']??null);
  $reference=$error?(string)($_POST['referencia']??''):$savedReference;
  $motivo=trim(preg_replace('/[\r\n{}]+/u',' ',(string)($datosSolicitud['motivo']??'')));$iniciales='';
  $revisorPreferido=(int)($error?($_POST['revisor']??0):($datosSolicitud['revisor_preferido']??0));
@@ -437,10 +438,15 @@ include __DIR__.'/../../../header.php';
 <p class="small text-muted">Salario actual RRHH: B/. <?=el_e($persona['salario_actual']??'No disponible')?>. Registre únicamente montos respaldados por Planillas.</p>
 <input type="hidden" name="contenido" value="">
 <?php foreach(['planilla'=>'Número de planilla','salario_texto'=>'Salario actual en letras','respaldo'=>'Referencia del respaldo de Planillas','iniciales'=>'Iniciales de control'] as $k=>$label):?>
-<label class="form-label small"><?=el_e($label)?></label><input class="form-control form-control-sm mb-2" data-payroll-field="<?=el_e($k)?>" value="<?=el_e($payrollData[$k]??'')?>">
+<label class="form-label small"><?=el_e($label)?></label><input class="form-control form-control-sm mb-2" data-payroll-field="<?=el_e($k)?>" value="<?=el_e($payrollData[$k]??'')?>" <?=$k==='salario_texto'?'readonly':''?>>
 <?php endforeach;?>
-<label class="form-label small">Detalle mensual (hasta 12 meses consecutivos)</label>
-<div class="table-responsive border rounded mb-2"><table class="table table-sm mb-0" style="min-width:1300px"><thead><tr><?php foreach(cert_payroll_columns() as $col):?><th class="small"><?=el_e($col)?></th><?php endforeach;?><th></th></tr></thead><tbody id="payroll-rows"></tbody></table></div>
+<?php if(preg_match('/^([0-9])\1{5,}$/D',trim((string)($persona['seguro_soc']??'')))):?><p class="alert alert-warning small">Seguro Social posiblemente provisional. Verifique y corrija el registro en RRHH2029 antes de emitir.</p><?php endif;?>
+<label class="form-label small">Período solicitado</label>
+<div class="row g-2 mb-2"><div class="col-6"><label class="small" for="payroll-from">Desde</label><input id="payroll-from" type="month" class="form-control form-control-sm" max="<?=el_e(substr($today,0,7))?>"></div><div class="col-6"><label class="small" for="payroll-to">Hasta</label><input id="payroll-to" type="month" class="form-control form-control-sm" max="<?=el_e(substr($today,0,7))?>"></div></div>
+<button type="button" id="payroll-generate" class="btn btn-sm btn-primary mb-2">Generar meses</button>
+<button type="button" id="payroll-expand" class="btn btn-sm btn-outline-secondary mb-2">Ampliar tabla</button>
+<label class="form-label small d-block">Detalle mensual (hasta 12 meses consecutivos)</label>
+<div id="payroll-table-wrap" class="table-responsive border rounded mb-2 bg-white"><table class="table table-sm mb-0" style="min-width:1300px"><thead><tr><?php foreach(cert_payroll_columns() as $col):?><th class="small"><?=el_e($col)?></th><?php endforeach;?><th></th></tr></thead><tbody id="payroll-rows"></tbody></table></div>
 <button type="button" id="payroll-add" class="btn btn-sm btn-outline-primary mb-2">Agregar mes</button>
 <label class="form-label small">Pegar desde Excel (12 columnas, sin encabezado)</label><textarea id="payroll-paste" class="form-control form-control-sm mb-1" rows="2" placeholder="Mes, año y 10 importes separados por tabulaciones"></textarea>
 <button type="button" id="payroll-import" class="btn btn-sm btn-outline-secondary mb-2">Cargar filas</button>
@@ -514,7 +520,7 @@ include __DIR__.'/../../../header.php';
    function collect(){
      const o={};
      for(const k of ['planilla','salario_texto','respaldo','observaciones','iniciales'])o[k]=fields.find(f=>f.dataset.payrollField===k).value.trim();
-     o.rows=[...tbody.rows].map(tr=>[...tr.querySelectorAll('input')].map((el,i)=>{const v=el.value.trim();if(i===0&&/^\d{1,2}$/.test(v))return v.padStart(2,'0');if(i>=2&&/^-?(?:0|[1-9][0-9]{0,8})(?:\.\d{1,2})?$/.test(v))return Number(v).toFixed(2);return v;}));
+     o.rows=[...tbody.rows].map(tr=>[...tr.querySelectorAll('input,select')].map((el,i)=>{const v=el.value.trim();if(i===0&&/^\d{1,2}$/.test(v))return v.padStart(2,'0');if(i>=2&&/^-?(?:0|[1-9][0-9]{0,8})(?:\.\d{1,2})?$/.test(v))return Number(v).toFixed(2);return v;}));
      input.value=JSON.stringify(o);
    }
    function changed(){collect();input.dispatchEvent(new Event('input'));}
@@ -522,7 +528,14 @@ include __DIR__.'/../../../header.php';
      if(tbody.rows.length>=12)return;
      const tr=tbody.insertRow();
      for(let i=0;i<12;i++){
-       const td=tr.insertCell(),el=document.createElement('input');el.className='form-control form-control-sm';el.style.minWidth=i<2?'65px':'95px';el.inputMode=i<2?'numeric':'decimal';el.value=row[i]??'';el.placeholder=i===0?'MM':i===1?'AAAA':'0.00';el.addEventListener('input',changed);td.append(el);
+       const td=tr.insertCell(),el=document.createElement(i<2?'select':'input');el.className='form-control form-control-sm';el.style.minWidth=i<2?'90px':'95px';
+       if(i<2){
+         el.add(new Option(i===0?'Mes':'Año',''));
+         if(i===0){for(let m=1;m<=12;m++)el.add(new Option(String(m).padStart(2,'0'),String(m).padStart(2,'0')));}
+         else{for(let y=<?= (int)substr($today,0,4) ?>;y>=1900;y--)el.add(new Option(String(y),String(y)));}
+         el.value=i===0&&row[i]?String(row[i]).padStart(2,'0'):(row[i]??'');
+       }else{el.inputMode='decimal';el.value=row[i]??'';el.placeholder='0.00';}
+       el.addEventListener('input',changed);td.append(el);
      }
      const td=tr.insertCell(),btn=document.createElement('button');btn.type='button';btn.className='btn btn-sm btn-outline-danger';btn.textContent='Quitar';btn.onclick=()=>{tr.remove();changed();};td.append(btn);
    }
@@ -530,6 +543,22 @@ include __DIR__.'/../../../header.php';
    if(initial.length)initial.forEach(add);else add();
    fields.forEach(f=>f.addEventListener('input',changed));
    document.getElementById('payroll-add').onclick=()=>{add();changed();};
+   const from=document.getElementById('payroll-from'),to=document.getElementById('payroll-to');
+   if(initial.length){const a=initial[0],b=initial[initial.length-1];from.value=a[1]+'-'+a[0];to.value=b[1]+'-'+b[0];}
+   document.getElementById('payroll-generate').onclick=()=>{
+     if(!from.value||!to.value||from.value>to.value||to.value>to.max){alert('Seleccione un período válido.');return;}
+     const [y,m]=from.value.split('-').map(Number),[ey,em]=to.value.split('-').map(Number);
+     const n=(ey-y)*12+em-m+1;if(n<1||n>12){alert('Seleccione hasta 12 meses.');return;}
+     collect();const old=JSON.parse(input.value).rows;
+     const map=new Map(old.map(r=>[r[1]+'-'+r[0],r]));
+     const next=Array.from({length:n},(_,i)=>{const d=new Date(Date.UTC(y,m-1+i,1));const mm=String(d.getUTCMonth()+1).padStart(2,'0'),yy=String(d.getUTCFullYear());return map.get(yy+'-'+mm)||[mm,yy,...Array(10).fill('')];});
+     const keys=new Set(next.map(r=>r[1]+'-'+r[0]));
+     if(old.some(r=>r.slice(2).some(v=>v!=='')&&!keys.has(r[1]+'-'+r[0]))&&!confirm('El nuevo período quitará filas con montos. ¿Continuar?'))return;
+     tbody.replaceChildren();next.forEach(add);changed();
+   };
+   const wrap=document.getElementById('payroll-table-wrap'),expand=document.getElementById('payroll-expand');
+   expand.onclick=()=>{const active=wrap.dataset.expanded==='1';wrap.dataset.expanded=active?'0':'1';Object.assign(wrap.style,active?{position:'',inset:'',zIndex:'',padding:'',boxShadow:''}:{position:'fixed',inset:'12% 3% 12%',zIndex:'1050',padding:'12px',boxShadow:'0 0 0 100vmax #0007'});if(!active){const close=document.createElement('button');close.type='button';close.className='btn btn-sm btn-outline-secondary mb-2';close.textContent='Cerrar tabla ampliada';close.onclick=()=>{expand.click();close.remove();};wrap.prepend(close);}};
+
    document.getElementById('payroll-import').onclick=()=>{
      const rows=document.getElementById('payroll-paste').value.trim().split(/\r?\n/).map(line=>line.split('\t').map(v=>v.trim()));
      if(rows.length>12||rows.some(r=>r.length!==12)){alert('Pegue de 1 a 12 filas con 12 columnas cada una.');return;}
