@@ -1,0 +1,66 @@
+<?php
+declare(strict_types=1);
+function cert_eval_type(string $type): bool {
+    return in_array($type,['Certificación de puntajes — Activos','Certificación de puntajes — Inactivos'],true);
+}
+function cert_eval_score($v): ?string {
+    if(!is_scalar($v)||!preg_match('/^(?:0|[1-9]\d{0,2})(?:\.\d{1,4})?$/D',(string)$v)||(float)$v>100)return null;
+    return rtrim(rtrim(number_format((float)$v,4,'.',''),'0'),'.')?:'0';
+}
+function cert_eval_source(PDO $pdo,int $id): array {
+    try{
+        $q=$pdo->prepare('SELECT evaluation_year,performance_score,service_score,conduct_score FROM employee_evaluations WHERE employee_id=? ORDER BY evaluation_year,id');
+        $q->execute([$id]);$group=[];
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
+            $y=(string)$r['evaluation_year'];if(!preg_match('/^(19|20)\d{2}$/D',$y))continue;
+            $group[$y][]=array_map('cert_eval_score',[$r['performance_score'],$r['service_score'],$r['conduct_score']]);
+        }
+        $rows=[];$ambiguous=[];
+        foreach($group as $y=>$list){
+            if(count($list)!==1||in_array(null,$list[0],true)){$ambiguous[]=(string)$y;continue;}
+            $rows[]=[(string)$y,...$list[0]];
+        }
+        return ['status'=>'ok','rows'=>$rows,'unresolved'=>$ambiguous];
+    }catch(PDOException $e){return ['status'=>'unavailable','rows'=>[],'unresolved'=>[]];}
+}
+function cert_eval_extract(?string $body): ?array {
+    if(!$body||!preg_match('/^\[\[EVALUACION:(.+)\]\]$/m',$body,$m))return null;
+    $d=json_decode($m[1],true);return is_array($d)?$d:null;
+}
+function cert_eval_body(array $person,string $type,string $raw,bool $preview=false): string {
+    $d=json_decode($raw,true);if(!is_array($d))throw new DomainException('Complete el detalle de Evaluación.');
+    $active=$type==='Certificación de puntajes — Activos';
+    if(!$preview&&((int)($person['is_vacant']??1)!==0||($active?(int)($person['is_active']??0)!==1:(int)($person['is_inactive']??0)!==1)))throw new DomainException('El estado laboral no corresponde al tipo de certificación.');
+    $out=[];
+    foreach(['destino'=>130,'respaldo'=>180,'iniciales'=>40] as $k=>$max){
+        $v=$d[$k]??'';if(!is_string($v)||mb_strlen($v)>$max||preg_match('/[\r\n{}\[\]\x00-\x1f]/u',$v))throw new DomainException('Revise '.$k.'.');
+        $out[$k]=trim($v);
+    }
+    if(!$preview&&($out['destino']===''||$out['iniciales']===''))throw new DomainException('Complete destino e iniciales.');
+    $rows=$d['rows']??[];if(!is_array($rows)||count($rows)>5||(!$preview&&!$rows))throw new DomainException('Seleccione de uno a cinco años.');
+    $known=[];foreach($person['evaluacion_fuente']['rows']??[] as $r)$known[$r[0]]=$r;
+    $out['rows']=[];$years=[];$manual=false;
+    foreach($rows as $row){
+        if(!is_array($row)||array_keys($row)!==[0,1,2,3])throw new DomainException('Cada fila requiere año y tres puntajes.');
+        $y=(string)$row[0];$valid=preg_match('/^(19|20)\d{2}$/D',$y)&&(int)$y<=(int)(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y');
+        if(!$valid||isset($years[$y])){if(!$preview)throw new DomainException('Año inválido, futuro o repetido.');$y='';}
+        if($y!=='')$years[$y]=true;
+        $scores=[];for($i=1;$i<4;$i++){$v=cert_eval_score($row[$i]);if($v===null&&!$preview)throw new DomainException('Registre los tres puntajes válidos de cada año; no sustituya faltantes por cero.');$scores[]=$v??'';}
+        $r=[$y,...$scores];if(!isset($known[$y])||$known[$y]!==$r)$manual=true;
+        $out['rows'][]=$r;
+    }
+    if(!$preview&&$manual&&$out['respaldo']==='')throw new DomainException('Indique el respaldo oficial verificado de las filas no coincidentes con RRHH.');
+    $name=trim((string)($person['nombre']??''));$rank=trim((string)($person['rango']??''));
+    if(!$preview&&($name===''||$rank===''))throw new DomainException('Identidad o rango pendiente.');
+    $yr=implode(', ',array_filter(array_column($out['rows'],0),static fn($v)=>$v!==''));
+    $source=$manual?'los registros y respaldos oficiales verificados por el área de Evaluación':'los registros obtenidos de la base de datos del Sistema de Recursos Humanos';
+    $json=json_encode($out,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+    return ($rank.' '.$name)."\n".($out['destino']?:'{{destino}}')."\nE. S. M.\n\n".($rank.' '.trim((string)($person['apellido']??$name))).":\n\nMe dirijo a usted con la finalidad de saludarle y comunicarle que, de acuerdo con ".$source.", las evaluaciones anuales de desempeño, servicio y conducta de los años ".($yr?:'{{años}}')." solicitados son las siguientes:\n\n[[EVALUACION:".$json."]]\n\n".($active?"Observación: La evaluación de conducta permanece sujeta a revisión en el sistema desde el 1 de enero hasta el 31 de diciembre de cada año.\n\n":'')."Según el artículo 30 del Decreto Ejecutivo N.º 16 de 31 de julio de 2025, la Dirección de Recursos Humanos gestiona y digitaliza anualmente las calificaciones de los aspirantes a ascenso, quienes deben verificar su registro en el sistema.\n\nAgradeciendo de antemano su gentil atención, se suscribe de usted.\n\nAtentamente,\n\nFirmante institucional pendiente de asignación.\n\nIniciales de control: ".($out['iniciales']?:'{{iniciales}}');
+}
+function cert_eval_pdf_table($p,array $rows): void {
+    $w=[35,53,53,54];$p->SetFont('Arial','B',10);$p->SetFillColor(235,239,245);
+    foreach(['AÑO','DESEMPEÑO','SERVICIO','CONDUCTA'] as $i=>$h)$p->Cell($w[$i],6,cert_master_text($h),1,0,'C',true);
+    $p->Ln(6);$p->SetFont('Arial','',10);
+    foreach($rows as $row){foreach($row as $i=>$v)$p->Cell($w[$i],5.5,cert_master_text((string)$v),1,0,'C');$p->Ln(5.5);}
+    $p->Ln(2);
+}
