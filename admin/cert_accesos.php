@@ -19,8 +19,7 @@ try {
         $id=filter_var($_POST['employee_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         $selected=$_POST['roles']??[];
         if (!$id || !is_array($selected) || array_diff($selected,array_keys($roles))) throw new RuntimeException('Solicitud inválida');
-        $local=trim((string)($_POST['usuario_local']??''));
-        if ($local!=='' && !preg_match('/^[1-9][0-9]{0,9}$/D',$local)) throw new RuntimeException('Cuenta inválida');
+        if (array_key_exists('usuario_local',$_POST)) throw new RuntimeException('La vinculación manual ya no está disponible. Recargue la página.');
         $selected=array_values(array_unique($selected));$enabled=isset($_POST['habilitado'])?1:0;
         if ($enabled && !$selected) throw new RuntimeException('Seleccione al menos un rol');
         $s=$pdo->prepare('SELECT id FROM employees WHERE id=? AND is_position_placeholder=0 AND document_number IS NOT NULL AND document_number<>\'\'');
@@ -37,22 +36,6 @@ try {
             $before=json_encode($prev);$after=json_encode(['habilitado'=>$enabled,'roles'=>$selected]);
             $s=$conn->prepare('INSERT INTO cert_accesos_auditoria(employee_id,actor_id,anterior,nuevo) VALUES (?,?,?,?)');
             $s->bind_param('iiss',$id,$uid,$before,$after);$s->execute();$s->close();
-            if ($local!=='') {
-                $localId=(int)$local;
-                $s=$conn->prepare('SELECT id FROM usuarios WHERE id=? AND activo=1 FOR UPDATE');
-                $s->bind_param('i',$localId);$s->execute();$localOk=$s->get_result()->fetch_assoc();$s->close();
-                if (!$localOk) throw new RuntimeException('Cuenta local no activa');
-                $s=$conn->prepare('SELECT usuario_id,employee_id FROM cert_identidades WHERE usuario_id=? OR employee_id=? FOR UPDATE');
-                $s->bind_param('ii',$localId,$id);$s->execute();$links=$s->get_result()->fetch_all(MYSQLI_ASSOC);$s->close();
-                foreach($links as $link) if ((int)$link['usuario_id']!==$localId || (int)$link['employee_id']!==$id) throw new RuntimeException('La identidad ya está vinculada');
-                if (!$links) {
-                    $s=$conn->prepare('INSERT INTO cert_identidades(usuario_id,employee_id,vinculado_por) VALUES (?,?,?)');
-                    $s->bind_param('iii',$localId,$id,$uid);$s->execute();$s->close();
-                    $linkAudit=json_encode(['usuario_local'=>$localId]);
-                    $s=$conn->prepare('INSERT INTO cert_accesos_auditoria(employee_id,actor_id,nuevo) VALUES (?,?,?)');
-                    $s->bind_param('iis',$id,$uid,$linkAudit);$s->execute();$s->close();
-                }
-            }
             $conn->commit();
         } catch(Throwable $e){$conn->rollback();throw $e;}
         header('Location: cert_accesos.php?q='.urlencode($q).'&guardado=1');exit;
@@ -68,17 +51,17 @@ try {
 $titulo='Gestión de usuarios y accesos';ob_start();
 ?>
 <div class="container py-3" style="max-width:1100px">
-<div class="d-flex justify-content-between align-items-center mb-3"><div><h5 class="text-primary mb-1">Directorio institucional RRHH2029</h5><small class="text-muted">Habilitación de funcionarios y asignación de roles. No se crean contraseñas.</small></div><a class="btn btn-sm btn-outline-secondary" href="dashboard.php">Volver</a></div>
+<div class="d-flex justify-content-between align-items-center mb-3"><div><h5 class="text-primary mb-1">Directorio institucional RRHH2029</h5><small class="text-muted">Habilitación de funcionarios y asignación de roles. Acceso mediante identidad institucional.</small></div><a class="btn btn-sm btn-outline-secondary" href="dashboard.php">Volver</a></div>
 <?php if($error):?><div class="alert alert-warning"><?=ca_e($error)?></div><?php elseif(isset($_GET['guardado'])):?><div class="alert alert-success py-2">Acceso actualizado y auditado.</div><?php endif;?>
 <form method="get" class="d-flex gap-2 mb-3"><input class="form-control form-control-sm" name="q" value="<?=ca_e($q)?>" placeholder="Posición, cédula exacta o nombre" required><button class="btn btn-sm btn-primary">Buscar</button></form>
 <?php foreach($rows as $row): $a=cert_access_get($conn,(int)$row['id']);$dep=cert_rrhh_dependencia($pdo,(int)$row['current_moi_unit_id']);?>
 <form method="post" class="card mb-2"><div class="card-body p-3">
 <?=csrf_input()?><input type="hidden" name="employee_id" value="<?=(int)$row['id']?>">
 <div class="d-flex flex-wrap justify-content-between gap-2"><div><strong><?=ca_e($row['nombre'])?></strong><div class="small text-muted"><?=ca_e($row['rango'])?> · Posición <?=ca_e($row['posicion'])?> · <?=ca_e($dep??'Dependencia por verificar')?></div></div><label class="form-check form-switch"><input class="form-check-input" type="checkbox" name="habilitado" <?=$a['habilitado']?'checked':''?>> Habilitado</label></div>
-<hr class="my-2"><div class="d-flex flex-wrap gap-3 small"><?php foreach($roles as $key=>$label):?><label><input type="checkbox" name="roles[]" value="<?=ca_e($key)?>" <?=in_array($key,$a['roles'],true)?'checked':''?>> <?=ca_e($label)?></label><?php endforeach;?></div><div class="mt-2"><label class="form-label small">Vincular cuenta existente (ID local, solo durante la transición)</label><input type="number" min="1" name="usuario_local" class="form-control form-control-sm" placeholder="Opcional; no crea cuenta ni contraseña"><small class="text-muted">Verifique la identidad antes de vincular. No se reemplazan vínculos existentes.</small></div><div class="text-end mt-2"><button class="btn btn-sm btn-primary">Guardar acceso</button></div>
+<hr class="my-2"><div class="d-flex flex-wrap gap-3 small"><?php foreach($roles as $key=>$label):?><label><input type="checkbox" name="roles[]" value="<?=ca_e($key)?>" <?=in_array($key,$a['roles'],true)?'checked':''?>> <?=ca_e($label)?></label><?php endforeach;?></div><div class="text-end mt-2"><button class="btn btn-sm btn-primary">Guardar acceso</button></div>
 </div></form>
 <?php endforeach;?>
 <?php if(!$rows&&!$error):?><p class="text-muted small"><?=$q===''?'Busque un funcionario para administrar su acceso.':'No se encontraron funcionarios.'?></p><?php endif;?>
-<p class="small text-muted mt-3">La vinculación local es temporal hasta integrar el acceso único. Los paneles nuevos usan los roles del módulo; las pantallas antiguas todavía requieren migración.</p>
+<p class="small text-muted mt-3">El funcionario ingresa con su identidad institucional de RRHH2029. La vinculación se realiza automáticamente al validar el token institucional. No se requiere una cuenta ni contraseña adicional.</p>
 </div>
 <?php $contenido=ob_get_clean();include __DIR__.'/plantilla.php';?>
