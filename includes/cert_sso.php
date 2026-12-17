@@ -75,6 +75,21 @@ function cert_sso_role(mysqli $db,int $eid,int $uid): string {
     $s->bind_param('ii',$eid,$uid);$s->execute();$ok=(bool)$s->get_result()->fetch_assoc();$s->close();
     return $ok?'admin':'usuario';
 }
+/** Administración general: comprobar autorización vigente, no solo el rol de sesión. */
+function cert_general_admin(mysqli $db): bool {
+    $uid=(int)($_SESSION['usuario_id']??0);
+    if($uid<1)return false;
+    if(in_array($_SESSION['cert_auth_source']??'', ['institutional_token','rrhh2029'],true)){
+        $eid=(int)($_SESSION['cert_employee_id']??0);
+        if($eid<1||!cert_directory_role_eligible($eid))return false;
+        $a=cert_access_get($db,$eid);
+        return $a['habilitado']&&cert_sso_role($db,$eid,$uid)==='admin';
+    }
+    if(($_SESSION['usuario_rol']??'')!=='admin')return false;
+    $s=$db->prepare("SELECT 1 FROM usuarios u JOIN roles r ON r.id=u.rol_id WHERE u.id=? AND u.activo=1 AND r.nombre='admin'");
+    $s->bind_param('i',$uid);$s->execute();$ok=(bool)$s->get_result()->fetch_assoc();$s->close();
+    return $ok;
+}
 /** No promover roles históricos ni confiar en la identidad enviada por el cliente. */
 function cert_sso_access(mysqli $db,array $u,int $uid): bool {
     $eid=(int)$u['employee_id'];
