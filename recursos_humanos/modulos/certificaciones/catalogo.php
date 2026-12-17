@@ -14,3 +14,8 @@ function cert_catalogo_grupos(): array {
 function cert_catalogo_tipos(): array {
     return array_merge(...array_values(cert_catalogo_grupos()));
 }
+
+/** Acepta variantes históricas de capitalización, sin modificar registros. */
+function cert_es_hoja_mecanizada(string $tipo): bool {
+    return strcasecmp(trim($tipo),'Hoja Mecanizada')===0;
+}
