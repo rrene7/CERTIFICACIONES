@@ -58,7 +58,8 @@ try {
  $datosSolicitud=cert_solicitud_datos_get($conn,$id);
  $siacap=$r['tipo_certificacion']==='SIACAP';
  $payroll=$r['tipo_certificacion']==='Desglose salarial';
- $editAutomatic=$canEdit&&!$payroll&&$_SERVER['REQUEST_METHOD']==='POST'&&($_POST['accion']??'')==='editar_documento'&&($_POST['modalidad_editor']??'')==='automatico';
+ $evaluation=cert_eval_type($r['tipo_certificacion']);if($evaluation)$manual=false;
+ $editAutomatic=$canEdit&&!$payroll&&!$evaluation&&$_SERVER['REQUEST_METHOD']==='POST'&&($_POST['accion']??'')==='editar_documento'&&($_POST['modalidad_editor']??'')==='automatico';
  if($editAutomatic){
     if(!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
     $manual=true;
@@ -106,6 +107,7 @@ try {
    if($persona){
       $persona['dependencia']=cert_rrhh_dependencia($pdo,(int)$persona['current_moi_unit_id']);
       if($drp){$persona['drp_institucional']=$drpMeta;$persona['drp_accion']=cert_drp_action($pdo,(int)$link['employee_id'],(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y-m-d'));}
+      if($evaluation){$persona['evaluacion_fuente']=cert_eval_source($pdo,(int)$link['employee_id']);}
       if($payroll||$ficha)$persona['planilla_sugerida']=cert_payroll_number($pdo,(int)$link['employee_id']);
       $hire=$persona['hire_date']??'';
       if(is_string($hire)&&preg_match('/^\d{4}-\d{2}-\d{2}$/D',$hire)){
@@ -139,7 +141,7 @@ try {
       }
       // El motor institucional calcula en memoria; no se actualizan tablas de RRHH.
       try {
-          $service=($ultimo||$narrativa||$payroll||($manual&&!$structured))?null:cert_rrhh_calculo_vigente($pdo,(int)$link['employee_id']);
+          $service=($ultimo||$narrativa||$payroll||$evaluation||($manual&&!$structured))?null:cert_rrhh_calculo_vigente($pdo,(int)$link['employee_id']);
           if($service){
              $persona['medicion_servicio']=$service;
              $days=(int)$service['total_days'];
@@ -227,7 +229,7 @@ try {
     }
     if($cutoff!=='')$initial=str_replace(' en la institución.',' en la institución, según cálculo de RRHH al '.substr($cutoff,8,2).'/'.substr($cutoff,5,2).'/'.substr($cutoff,0,4).'.',$initial);
  }
- $build=function(array $post,bool $previewOnly=false,bool $fromAutomatic=false)use($structured,$initial,$today,$siacap,$payroll,$persona,$manual,$drp,$drpMeta,$prestaciones): string {
+ $build=function(array $post,bool $previewOnly=false,bool $fromAutomatic=false)use($structured,$initial,$today,$siacap,$payroll,$persona,$manual,$drp,$drpMeta,$prestaciones,$evaluation,$r): string {
     $ref=strtoupper(trim((string)($post['referencia']??'')));
     if($ref!==''&&(!preg_match('~^[A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4}$~D',$ref)||substr($ref,-4)!==substr($today,0,4)))throw new DomainException('Referencia inválida. Use DIRECCION/DEP-006/AÑO actual.');
     $prefix=$ref!==''?'[[REF:'.$ref."]]\n\n":'';
@@ -237,6 +239,7 @@ try {
         if($prestaciones){$data=cert_editor_clean($raw,$previewOnly);$data['patronal']=$data['patronal']??'{{patronal}}';$raw=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);}
         return $prefix.cert_editor_body($raw,$previewOnly);
     }
+    if($evaluation){if(!$persona)throw new DomainException('Identidad RRHH no disponible.');return $prefix.cert_eval_body($persona,$r['tipo_certificacion'],(string)($post['contenido']??''),$previewOnly);}
     if($payroll){
         if(!$persona)throw new DomainException('Identidad RRHH no disponible.');
         $raw=(string)($post['contenido']??'');
@@ -281,7 +284,7 @@ try {
         $sq->execute([$eid]);$signerIdentity=$sq->fetch(PDO::FETCH_ASSOC);
         if(!$cfg||!$cfg['habilitado']||!$signerIdentity||!cert_directory_role_eligible($eid))throw new DomainException('Configuración de firmante no disponible.');
         $signerIdentity['cargo']=$cfg['cargo'];
-        if($draft&&(($manual&&(!$structured||($medicionValida&&!$stale)))||($structured&&$medicionValida&&!$stale)||($payroll&&cert_payroll_extract($draft['contenido'])))&&substr_count($draft['contenido'],'Firmante institucional pendiente de asignación.')===1){
+        if($draft&&(($manual&&(!$structured||($medicionValida&&!$stale)))||($structured&&$medicionValida&&!$stale)||($payroll&&cert_payroll_extract($draft['contenido']))||($evaluation&&cert_eval_extract($draft['contenido'])))&&substr_count($draft['contenido'],'Firmante institucional pendiente de asignación.')===1){
             $signaturePreview=cert_master_pdf($r,$draft['contenido'],$signerIdentity);
             $draftHash=hash('sha256',$draft['pdf']);
             $testContext=cert_sign_test_context($id,(int)$draft['version'],$draftHash,$draft['contenido'],$signerIdentity,$cfg);
@@ -344,7 +347,7 @@ try {
           if($inactive&&(!$presencial||(!$ultimo&&!$narrativa&&empty($persona['fechas_baja']))))throw new DomainException('Verifique la atención presencial y la fecha efectiva de baja.');
           if($structured&&!$medicionValida)throw new DomainException('No hay una medición laboral válida para revisar.');
           if($structured&&$stale)throw new DomainException('No se pudo verificar el cálculo vigente de RRHH2029.');
-          if(($structured||$payroll||$manual)&&trim((string)($_POST['referencia']??''))==='')throw new DomainException('Ingrese la referencia de correspondencia.');
+          if(($structured||$payroll||$manual||$evaluation)&&trim((string)($_POST['referencia']??''))==='')throw new DomainException('Ingrese la referencia de correspondencia.');
           if(cert_formato_pendiente($body))throw new DomainException('Complete todos los campos pendientes de la plantilla antes de enviar.');
           $access=cert_access_get($conn,$target);
           if(!$access['habilitado']||!in_array('revisor',$access['roles'],true)||!cert_directory_role_eligible($target))throw new DomainException('Seleccione un revisor habilitado.');
@@ -391,6 +394,9 @@ try {
  }
  $manualData=$manualSaved??($drp&&$persona?cert_drp_seed($persona,$drpMeta):null)??($ficha&&$persona?cert_ficha_seed($persona):null)??($prestaciones&&$persona?cert_prestaciones_seed($persona):null)??['initials'=>'','paragraphs'=>[['text'=>'','align'=>'J','style'=>'','size'=>11]]];
  if($manual&&$error){try{$manualData=cert_editor_clean((string)($_POST['contenido']??''),true);}catch(DomainException $ex){}}
+ $evalSaved=$evaluation?cert_eval_extract($draft['contenido']??null):null;
+ $evalData=$evalSaved??['destino'=>$persona['dependencia']??'','respaldo'=>'','iniciales'=>'','rows'=>[]];
+ if($evaluation&&$error){$tmp=json_decode((string)($_POST['contenido']??''),true);if(is_array($tmp))$evalData=$tmp;}
  $payrollSaved=$payroll?cert_payroll_extract($draft['contenido']??null):null;
  $payrollData=$payrollSaved??[];
  if($payroll&&$error){$tmp=json_decode((string)($_POST['contenido']??''),true);if(is_array($tmp))$payrollData=$tmp;}
@@ -440,7 +446,7 @@ if($canSign)$certSensitivePage=true;
 include __DIR__.'/../../../header.php';
 ?>
 <div class="container py-3" style="max-width:1500px">
-<div class="d-flex justify-content-between align-items-center mb-3"><div><h4 style="color:#003366"><?= $canEdit?'Elaborar certificación':($canSign?'Revisar para firma':'Revisar borrador') ?></h4><small class="text-muted">Solicitud #<?=$id?> · <?=el_e($r['tipo_certificacion'])?></small></div><div class="d-flex gap-2 align-items-center"><?php if($canEdit&&!$manual&&!$payroll):?><button type="submit" form="cert-editor" name="accion" value="editar_documento" formnovalidate class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-pen me-1"></i>Editar</button><?php endif;?><a href="panel.php?tab=<?=$canEdit?'analista':($canSign?'firmante':'revisor')?>" class="btn btn-sm btn-outline-secondary">Volver</a></div></div>
+<div class="d-flex justify-content-between align-items-center mb-3"><div><h4 style="color:#003366"><?= $canEdit?'Elaborar certificación':($canSign?'Revisar para firma':'Revisar borrador') ?></h4><small class="text-muted">Solicitud #<?=$id?> · <?=el_e($r['tipo_certificacion'])?></small></div><div class="d-flex gap-2 align-items-center"><?php if($canEdit&&!$manual&&!$payroll&&!$evaluation):?><button type="submit" form="cert-editor" name="accion" value="editar_documento" formnovalidate class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-pen me-1"></i>Editar</button><?php endif;?><a href="panel.php?tab=<?=$canEdit?'analista':($canSign?'firmante':'revisor')?>" class="btn btn-sm btn-outline-secondary">Volver</a></div></div>
 <?php if($error):?><div class="alert alert-warning py-2"><?=el_e($error)?></div><?php elseif(isset($_GET['ok'])):?><div class="alert alert-success py-2">Borrador guardado.</div><?php endif;?>
 <div class="row g-3"><div class="<?=$manual&&$canEdit?'col-lg-3 order-lg-2':'col-lg-4'?>"><div class="row g-3"><div class="col-12"><div class="card mb-3"><?php if($manual&&$canEdit):?><details><summary class="p-2 bg-light small fw-semibold">Datos del funcionario y solicitud</summary><?php endif;?><div class="card-header bg-primary text-white py-2">Solicitud original</div><div class="card-body small"><strong><?=el_e($r['nombre'])?></strong><p><?=el_e($r['tipo_certificacion'])?></p><div class="small text-muted mb-2"><?=$drp?'Solicitud institucional DRP':($presencial?'Atención presencial · Registrado por ID '.(int)$presencial['registrado_por'].' · Entrega: '.el_e($presencial['medio']):'Solicitud personal')?></div><a class="btn btn-sm btn-outline-secondary" target="_blank" rel="noopener" href="documento.php?id=<?=$id?>">Ver solicitud PDF</a><hr><strong>Datos actuales RRHH2029</strong><?php if($persona):?><p class="mt-2 mb-1"><?=el_e($persona['nombre'])?></p><p class="mb-1"><?=el_e($persona['rango'])?> · <?=el_e($persona['posicion'])?></p><p><?=el_e($persona['dependencia']??'Dependencia por verificar')?></p><hr><strong>Información laboral</strong><?php if($inactive):?><p class="mb-1">Estado RRHH: <?=el_e($persona['estado_rrhh']??'No disponible')?></p><p class="mb-1">Fecha de jubilación registrada: <?=el_e($persona['fecha_jubilacion']??'No disponible')?></p><small class="text-muted d-block mb-2">La fecha de jubilación no equivale necesariamente a la fecha efectiva de baja.</small><?php $hl=$persona['historial_laboral']??[];?><p class="mb-1">Salida registrada: <?=el_e($persona['fechas_baja']['hasta']??(isset($bajaCandidata['fecha_baja'])?cert_mnj_fecha($bajaCandidata['fecha_baja']):'Pendiente de verificar'))?></p><?php if(empty($persona['fechas_baja'])&&empty($persona['ultimo_nombramiento'])&&!$narrativa):?><p class="text-warning small">La fecha de salida se toma de la última acción válida de separación; el cálculo debe cerrar en esa fecha.</p><?php endif;?><p class="mb-1">Categoría: <?=el_e(match($hl['categoria']??null){'police'=>'Policial','mnj'=>'MNJ',default=>'Por verificar'})?></p><p class="mb-1">Fecha del estado: <?=el_e($hl['fecha_estado']??'No disponible')?></p><?php foreach(($hl['advertencias']??[]) as $av):?><?php if($av==='Sin períodos laborales registrados o accesibles; revisar historial.'&&(!empty($persona['fechas_baja'])&&!empty($persona['medicion_servicio']['periods'])||!empty($persona['ultimo_nombramiento'])))continue;?><p class="small text-warning mb-1"><?=el_e($av)?></p><?php endforeach;?><details class="mb-2"><summary>Historial laboral (referencial)</summary><?php foreach(($hl['periodos']??[]) as $periodo):?><div class="border-bottom py-1"><?=el_e($periodo['employment_kind'])?> · <?=el_e($periodo['start_date'])?> — <?=el_e($periodo['end_date']??'Abierto')?> · <?=el_e($periodo['accion']??'Sin acción vinculada')?></div><?php endforeach;?><?php foreach(($hl['acciones']??[]) as $accion):?><div class="border-bottom py-1"><?=el_e($accion['action_date'])?> · <?=el_e($accion['codigo'])?> · <?=el_e($accion['accion'])?></div><?php endforeach;?></details><?php endif;?><?php if($payroll):?><p class="mb-1">Salario actual: B/. <?=el_e($persona['salario_actual']??'Pendiente')?></p><small class="text-muted">Detalle mensual según respaldo de Planillas.</small><?php elseif($narrativa):?><p class="mb-1">Narrativa documental: <?=count($persona['narrativa_laboral']['acciones']??[])?> acciones esenciales.</p><p class="small text-muted">No determina tiempo efectivo ni continuidad.</p><?php elseif($ultimo):?><p class="mb-1">Último nombramiento: <?=el_e(isset($persona['ultimo_nombramiento']['inicio'])?cert_mnj_fecha($persona['ultimo_nombramiento']['inicio']):'Pendiente')?></p><p class="small text-muted">Intervalo calendario; no equivale a servicio efectivo.</p><?php if(!empty($persona['ultimo_nombramiento'])):?><p class="mb-1">Duración calendario: <strong><?=el_e($persona['ultimo_nombramiento']['duracion_calendario'])?></strong></p><?php endif;?><?php else:?><p class="mb-1">Ingreso: <?=el_e($persona['fecha_inicio']??'Pendiente')?></p><p class="mb-1">Tiempo calculado: <?=el_e($persona['tiempo_laborado']??'Pendiente')?></p><p class="mb-1">Servicio: <?=el_e($persona['tipo_servicios']??'Pendiente')?></p><p class="mb-1">Fecha del cálculo: <?=el_e($persona['medicion_servicio']['calculated_at']??'Sin medición disponible')?></p><?php if(!empty($persona['error_calculo'])):?><div class="alert alert-warning small py-2"><?=el_e($persona['error_calculo'])?></div><?php else:?><small class="text-success">Cálculo en tiempo real desde RRHH2029 · Solo lectura.</small><?php endif;?><?php endif;?><?php else:?><p class="text-muted mt-2">Identidad del solicitante no vinculada. Verifique el documento original.</p><?php endif;?><small>Adjuntos: integración pendiente.</small></div><?php if($manual&&$canEdit):?></details><?php endif;?></div></div>
 <div class="col-12"><div class="card"><div class="card-header bg-primary text-white py-2"><?=$canSign?'Control de firma':($canReview?'Control de revisión':'Borrador de certificación')?></div><div class="card-body">
@@ -483,7 +489,7 @@ include __DIR__.'/../../../header.php';
 <button name="accion" value="corregir" class="btn btn-sm btn-outline-secondary w-100">Devolver al analista</button></form>
 <?php else:?><p class="small text-muted">No existe un borrador guardado.</p><?php endif;?>
 <?php else:?><p class="small text-muted">Hoja institucional común. <?php if($initial!==null):?>Formato preliminar cargado automáticamente. Los campos entre dobles llaves requieren información verificada antes de enviar.<?php else:?>Formato específico pendiente de recepción.<?php endif;?> El PDF no tiene validez oficial.</p>
-<?php if($canEdit&&!$drp&&!$ficha&&!$prestaciones):?><div class="border rounded p-2 mb-3"><label class="small fw-semibold d-block mb-1">Modalidad de elaboración</label><div class="d-flex flex-wrap gap-2"><a class="btn btn-sm <?=$manual?'btn-outline-secondary':'btn-primary'?>" href="?id=<?=$id?>&amp;modalidad_editor=automatico" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Plantilla automática</a><a class="btn btn-sm <?=$manual?'btn-primary':'btn-outline-secondary'?>" href="?id=<?=$id?>&amp;modalidad_editor=manual" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Editor narrativo</a></div><small class="text-muted">La modalidad queda registrada al guardar. Los controles de revisión y firma se mantienen.</small></div><?php endif;?>
+<?php if($canEdit&&!$drp&&!$ficha&&!$prestaciones&&!$evaluation):?><div class="border rounded p-2 mb-3"><label class="small fw-semibold d-block mb-1">Modalidad de elaboración</label><div class="d-flex flex-wrap gap-2"><a class="btn btn-sm <?=$manual?'btn-outline-secondary':'btn-primary'?>" href="?id=<?=$id?>&amp;modalidad_editor=automatico" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Plantilla automática</a><a class="btn btn-sm <?=$manual?'btn-primary':'btn-outline-secondary'?>" href="?id=<?=$id?>&amp;modalidad_editor=manual" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Editor narrativo</a></div><small class="text-muted">La modalidad queda registrada al guardar. Los controles de revisión y firma se mantienen.</small></div><?php endif;?>
 <?php if($structured&&$canEdit&&!$siacap&&!$manual):?><form method="post" class="border rounded p-2 mb-3"><?=csrf_input()?><label class="form-label small fw-semibold">Alcance de certificación laboral</label><div class="d-flex gap-2"><select class="form-select form-select-sm" name="alcance"><option value="completo" <?=(!$ultimo&&!$narrativa)?'selected':''?>>Historial laboral completo</option><?php if($isMnj):?><option value="ultimo" <?=$ultimo?'selected':''?>>Último nombramiento (intervalo calendario)</option><?php endif;?><option value="narrativa" <?=$narrativa?'selected':''?>>Historial laboral narrativo</option></select><button class="btn btn-sm btn-outline-primary" name="accion" value="cambiar_alcance">Aplicar</button></div><small class="text-muted">Al cambiar la modalidad, vuelva a validar y guardar el borrador.</small></form><?php endif;?>
 <?php if($narrativa):?><div class="alert <?=$medicionValida?'alert-info':'alert-warning'?> small"><?=$medicionValida?'Narrativa de acciones registradas. Verifique todos los actos y su respaldo antes de validar.':'No se pudo corroborar la trayectoria documental.'?></div><?php endif;?><?php if($ultimo):?><div class="alert <?=$medicionValida?'alert-info':'alert-warning'?> small">Último nombramiento: <?=$medicionValida?'fechas registradas verificadas. No certifica tiempo efectivo ni continuidad.':'No se pudo corroborar el último nombramiento.'?><?php if(!empty($persona['ultimo_nombramiento'])):?> Inicio: <?=el_e(cert_mnj_fecha($persona['ultimo_nombramiento']['inicio']))?>.<?php endif;?></div><?php endif;?>
 <?php if($bajaCandidata):?><div class="small text-muted mb-2">Salida según acción RRHH: <strong><?=el_e(cert_mnj_fecha($bajaCandidata['fecha_baja']))?></strong> · <?=el_e($bajaCandidata['accion'])?>.<?php if($bajaCandidata['fecha_estado']!==$bajaCandidata['fecha_baja']):?> Fecha administrativa: <?=el_e($bajaCandidata['fecha_estado']??'No registrada')?>.<?php endif;?></div><?php endif;?>
@@ -534,6 +540,16 @@ include __DIR__.'/../../../header.php';
 <label class="form-label small">Iniciales de control</label><input name="iniciales" class="form-control form-control-sm mb-2" maxlength="40" value="<?=el_e($iniciales)?>" placeholder="Iniciales autorizadas">
 <small class="text-muted">Los datos de RRHH son de solo lectura. El firmante se asignará en la etapa correspondiente.</small>
 <input type="hidden" name="contenido" value="">
+<?php elseif($evaluation&&$canEdit):?>
+<input type="hidden" name="contenido" value="">
+<p class="small text-muted">Seleccione hasta cinco años. Los puntajes disponibles en RRHH se cargan por año; los faltantes o ambiguos requieren respaldo oficial verificado.</p>
+<?php if(($persona['evaluacion_fuente']['status']??'')!=='ok'):?><div class="alert alert-warning py-2 small">Fuente RRHH no disponible. Verifique permisos de lectura. Puede transcribir desde respaldo oficial.</div><?php endif;?>
+<?php foreach(['destino'=>'Dirección o destino del oficio','respaldo'=>'Referencia del respaldo oficial (si transcribe o modifica puntajes)','iniciales'=>'Iniciales de control'] as $k=>$label):?>
+<label class="form-label small"><?=el_e($label)?></label><input class="form-control form-control-sm mb-2" data-eval-field="<?=el_e($k)?>" maxlength="<?=$k==='iniciales'?40:($k==='destino'?130:180)?>" value="<?=el_e($evalData[$k]??'')?>">
+<?php endforeach;?>
+<div class="table-responsive"><table class="table table-sm"><thead><tr><th>Año</th><th>Desempeño</th><th>Servicio</th><th>Conducta</th><th></th></tr></thead><tbody id="eval-rows"></tbody></table></div>
+<button type="button" id="eval-add" class="btn btn-sm btn-outline-primary">Agregar año</button>
+<p class="small text-muted mt-2">No se sustituyen datos ausentes por cero. Verifique estado laboral y respaldo antes de guardar.</p>
 <?php elseif($payroll&&$canEdit):?>
 <p class="small text-muted">Salario actual RRHH: B/. <?=el_e($persona['salario_actual']??'No disponible')?>. Registre únicamente montos respaldados por Planillas.</p>
 <input type="hidden" name="contenido" value="">
@@ -611,6 +627,8 @@ include __DIR__.'/../../../header.php';
  const validated=<?= $validated?'true':'false' ?>;
  const structured=<?= ($structured&&!$manual)?'true':'false' ?>;
  const manual=<?= $manual?'true':'false' ?>;
+ const evaluation=<?= $evaluation?'true':'false' ?>;
+ const evalSaved=<?=json_encode($evalSaved,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
  const saveAndSend=<?= $prestaciones?'true':'false' ?>;
  const manualSaved=<?=json_encode($manualSaved,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
  const stale=<?= $stale?'true':'false' ?>;
@@ -625,7 +643,7 @@ include __DIR__.'/../../../header.php';
    if(manual&&/\{\{|\}\}/.test(input.value))b.push('Complete las variables pendientes antes de enviar.');
    if(!saveAndSend&&(!validated||saved===null||!same()))b.push('Guarde el borrador con los datos verificados.');
    if(saveAndSend){try{const d=JSON.parse(input.value);if(!d.initials||!d.initials.trim())b.push('Ingrese las iniciales de control.');if(!d.patronal||!d.patronal.trim()||d.patronal.includes('{{'))b.push('Ingrese y aplique el número patronal verificado.');}catch(e){b.push('El contenido del documento no es válido.');}}
-   if((structured||payroll||manual)&&!form.elements.referencia.value.trim())b.push('Ingrese la referencia de correspondencia.');
+   if((structured||payroll||manual||evaluation)&&!form.elements.referencia.value.trim())b.push('Ingrese la referencia de correspondencia.');
    if(structured&&(!medicionValida||stale||!form.elements.motivo.value.trim()||!form.elements.iniciales.value.trim()))b.push('Complete y verifique los datos laborales.');
    return b;
  };
@@ -638,7 +656,7 @@ include __DIR__.'/../../../header.php';
  const endpoint=new URL(location.pathname,location.origin);
  endpoint.searchParams.set('id',<?= (int)$id ?>);endpoint.searchParams.set('preview','1');
  let timer, controller, seq=0, url=null, ready=false, previewError='';
- const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(manual?manualSaved!==null&&input.value===JSON.stringify(manualSaved):structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim()===savedFields[1]):(payroll?payrollSaved!==null&&input.value===JSON.stringify(payrollSaved):input.value.trim()===saved));
+ const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(manual?manualSaved!==null&&input.value===JSON.stringify(manualSaved):structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim()===savedFields[1]):(evaluation?evalSaved!==null&&input.value===JSON.stringify(evalSaved):(payroll?payrollSaved!==null&&input.value===JSON.stringify(payrollSaved):input.value.trim()===saved)));
  const sync=()=>{if(send){send.disabled=requirements();send.title=blockers().join(' ');}const hint=document.getElementById('cert-send-hint');if(hint)hint.textContent=blockers().join(' ');};
  function invalidate(){
    clearTimeout(timer);if(controller)controller.abort();seq++;ready=false;previewError='';sync();
@@ -834,6 +852,25 @@ include __DIR__.'/../../../header.php';
    };
    <?php endif;?>
    collectManual();record();
+ }
+ if(evaluation){
+   const tbody=document.getElementById('eval-rows'),fields=[...form.querySelectorAll('[data-eval-field]')];
+   const known=new Map(<?=json_encode($persona['evaluacion_fuente']['rows']??[],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>.map(r=>[r[0],r]));
+   function collect(){
+      const o={};for(const k of ['destino','respaldo','iniciales'])o[k]=fields.find(f=>f.dataset.evalField===k).value.trim();
+      o.rows=[...tbody.rows].map(tr=>[...tr.querySelectorAll('input')].map((el,i)=>{const v=el.value.trim();return i&&/^(?:0|[1-9]\d{0,2})(?:\.\d{1,4})?$/.test(v)?String(Number(v)):v;}));
+      input.value=JSON.stringify(o);
+   }
+   function changed(){collect();checked.checked=false;input.dispatchEvent(new Event('input'));}
+   function add(row=[]){
+      if(tbody.rows.length>=5)return;
+      const tr=tbody.insertRow(),els=[];
+      for(let i=0;i<4;i++){const el=document.createElement('input');el.className='form-control form-control-sm';el.style.minWidth='65px';el.inputMode=i?'decimal':'numeric';el.maxLength=i?8:4;el.value=row[i]??'';el.setAttribute('aria-label',['Año','Desempeño','Servicio','Conducta'][i]);tr.insertCell().append(el);els.push(el);el.addEventListener('input',changed);}
+      els[0].addEventListener('change',()=>{const found=known.get(els[0].value.trim());if(found){for(let i=1;i<4;i++)els[i].value=found[i];}else{for(let i=1;i<4;i++)els[i].value='';}changed();});
+      const del=document.createElement('button');del.type='button';del.className='btn btn-sm btn-outline-danger';del.textContent='×';del.onclick=()=>{tr.remove();changed();};tr.insertCell().append(del);
+   }
+   const initial=<?=json_encode($evalData['rows']??[],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;if(initial.length)initial.forEach(add);else add();
+   fields.forEach(f=>f.addEventListener('input',changed));document.getElementById('eval-add').onclick=()=>{add();changed();};collect();
  }
  if(payroll){
    const tbody=document.getElementById('payroll-rows');
