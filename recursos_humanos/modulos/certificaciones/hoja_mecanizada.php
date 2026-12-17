@@ -4,6 +4,7 @@ require_once __DIR__.'/../../../includes/check_auth.php';
 require_once __DIR__.'/../../../includes/security.php';
 require_once __DIR__.'/../../../db.php';
 require_once __DIR__.'/flujo.php';
+require_once __DIR__.'/catalogo.php';
 require_once __DIR__.'/atencion_presencial.php';
 header('Cache-Control: private, no-store');
 header('Referrer-Policy: no-referrer');
@@ -15,7 +16,7 @@ try{
  cert_presencial_install($conn);
  $actor=cert_actor($conn);$eid=(int)($actor['employee_id']??0);$uid=(int)($_SESSION['usuario_id']??0);
  $load=function(bool $lock=false)use($conn,$id){
-    $s=$conn->prepare("SELECT s.id,s.usuario_id,s.estado,f.etapa,f.analista_id,f.revisor_id,p.beneficiario_id,p.registrado_por,p.medio,p.consentimiento,p.beneficiario_nombre,ci.employee_id AS titular_id FROM solicitudes_certificaciones s JOIN cert_flujo f ON f.solicitud_id=s.id LEFT JOIN cert_atencion_presencial p ON p.solicitud_id=s.id LEFT JOIN cert_identidades ci ON ci.usuario_id=s.usuario_id WHERE s.id=? AND s.tipo_certificacion='Hoja mecanizada'".($lock?' FOR UPDATE':''));
+    $s=$conn->prepare("SELECT s.id,s.usuario_id,s.estado,f.etapa,f.analista_id,f.revisor_id,p.beneficiario_id,p.registrado_por,p.medio,p.consentimiento,p.beneficiario_nombre,ci.employee_id AS titular_id FROM solicitudes_certificaciones s JOIN cert_flujo f ON f.solicitud_id=s.id LEFT JOIN cert_atencion_presencial p ON p.solicitud_id=s.id LEFT JOIN cert_identidades ci ON ci.usuario_id=s.usuario_id WHERE s.id=? AND LOWER(TRIM(s.tipo_certificacion))='hoja mecanizada'".($lock?' FOR UPDATE':''));
     $s->bind_param('i',$id);$s->execute();$r=$s->get_result()->fetch_assoc();$s->close();return $r;
  };
  $r=$load();if(!$r||$uid<1){http_response_code(404);exit('Solicitud no disponible');}
