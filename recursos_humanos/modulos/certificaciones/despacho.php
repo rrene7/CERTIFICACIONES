@@ -17,6 +17,8 @@ try{
         $s=$conn->prepare("SELECT s.usuario_id,s.estado,s.tipo_certificacion,u.nombre,f.etapa,f.analista_id,f.revisor_id,f.firmante_id,d.version,d.firmante_id AS firmado_por,d.pdf,d.sha256,d.identidad_json,d.fecha FROM solicitudes_certificaciones s JOIN usuarios u ON u.id=s.usuario_id JOIN cert_flujo f ON f.solicitud_id=s.id JOIN cert_documentos_firmados d ON d.solicitud_id=s.id WHERE s.id=?".($lock?' FOR UPDATE':''));
         $s->bind_param('i',$id);$s->execute();$r=$s->get_result()->fetch_assoc();$s->close();return $r;
     };
+    $type=$conn->prepare('SELECT tipo_certificacion FROM solicitudes_certificaciones WHERE id=?');$type->bind_param('i',$id);$type->execute();$kind=$type->get_result()->fetch_assoc()['tipo_certificacion']??'';$type->close();
+    if($kind==='Hoja mecanizada'){header('Location: hoja_mecanizada.php?id='.$id.(isset($_GET['pdf'])?'&pdf=1':'').(isset($_GET['descargar'])?'&descargar=1':''));exit;}
     $r=$load();
     $presencial=$r?cert_presencial_get($conn,$id):null;
     if($presencial)$r['nombre']=$presencial['beneficiario_nombre'];
