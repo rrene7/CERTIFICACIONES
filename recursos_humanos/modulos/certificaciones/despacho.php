@@ -3,6 +3,7 @@ require_once __DIR__.'/../../../includes/check_auth.php';
 require_once __DIR__.'/../../../includes/security.php';
 require_once __DIR__.'/../../../db.php';
 require_once __DIR__.'/accesos.php';
+require_once __DIR__.'/catalogo.php';
 require_once __DIR__.'/atencion_presencial.php';
 header('Cache-Control: private, no-store');
 header('Referrer-Policy: no-referrer');
@@ -18,7 +19,7 @@ try{
         $s->bind_param('i',$id);$s->execute();$r=$s->get_result()->fetch_assoc();$s->close();return $r;
     };
     $type=$conn->prepare('SELECT tipo_certificacion FROM solicitudes_certificaciones WHERE id=?');$type->bind_param('i',$id);$type->execute();$kind=$type->get_result()->fetch_assoc()['tipo_certificacion']??'';$type->close();
-    if($kind==='Hoja mecanizada'){header('Location: hoja_mecanizada.php?id='.$id.(isset($_GET['pdf'])?'&pdf=1':'').(isset($_GET['descargar'])?'&descargar=1':''));exit;}
+    if(cert_es_hoja_mecanizada($kind)){header('Location: hoja_mecanizada.php?id='.$id.(isset($_GET['pdf'])?'&pdf=1':'').(isset($_GET['descargar'])?'&descargar=1':''));exit;}
     $r=$load();
     $presencial=$r?cert_presencial_get($conn,$id):null;
     if($presencial)$r['nombre']=$presencial['beneficiario_nombre'];
