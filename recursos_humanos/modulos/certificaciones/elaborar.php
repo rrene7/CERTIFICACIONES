@@ -326,11 +326,12 @@ try {
  if($_SERVER['REQUEST_METHOD']==='POST'&&$canEdit&&!$editAutomatic){
     if(!$canEdit||!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
     $body='';$action=(string)($_POST['accion']??'');$target=(int)($_POST['revisor']??0);$version=(int)($_POST['version']??0);
+    $saveAndSend=$prestaciones&&$action==='guardar_enviar';$sending=$action==='enviar'||$saveAndSend;
     try{
       $body=$build($_POST);
       if(!$persona||!$snapshot)throw new DomainException('No se pudo verificar la identidad en RRHH2029.');
       if(!hash_equals($snapshot,(string)($_POST['hash_datos']??'')))throw new DomainException('Los datos de RRHH cambiaron. Recargue y valide nuevamente.');
-      if(!in_array($action,['guardar','enviar'],true)||mb_strlen($body)<20||mb_strlen($body)>($manual?40000:($payroll?6500:3500))||!mb_check_encoding($body,'UTF-8'))throw new DomainException('Ingrese un contenido válido de 20 a 3500 caracteres.');
+      if((!in_array($action,['guardar','enviar'],true)&&!$saveAndSend)||mb_strlen($body)<20||mb_strlen($body)>($manual?40000:($payroll?6500:3500))||!mb_check_encoding($body,'UTF-8'))throw new DomainException('Ingrese un contenido válido de 20 a 3500 caracteres.');
       $pdf=el_pdf($r,$body);
       $conn->begin_transaction();
       try{
@@ -338,7 +339,7 @@ try {
         if(!$fresh||$fresh['estado']!=='pendiente'||$fresh['etapa']!=='asignada'||(int)$fresh['analista_id']!==$eid||!cert_actor_has($a,'analista'))throw new DomainException('La asignación cambió. Actualice la página.');
         $s=$conn->prepare('SELECT version FROM cert_borradores WHERE solicitud_id=? FOR UPDATE');$s->bind_param('i',$id);$s->execute();$current=$s->get_result()->fetch_assoc();$s->close();
         if((int)($current['version']??0)!==$version)throw new DomainException('Existe una versión más reciente. Actualice la página.');
-        if($action==='enviar'){
+        if($sending){
           if($inactive&&(!$presencial||(!$ultimo&&!$narrativa&&empty($persona['fechas_baja']))))throw new DomainException('Verifique la atención presencial y la fecha efectiva de baja.');
           if($structured&&!$medicionValida)throw new DomainException('No hay una medición laboral válida para revisar.');
           if($structured&&$stale)throw new DomainException('No se pudo verificar el cálculo vigente de RRHH2029.');
@@ -346,11 +347,16 @@ try {
           if(cert_formato_pendiente($body))throw new DomainException('Complete todos los campos pendientes de la plantilla antes de enviar.');
           $access=cert_access_get($conn,$target);
           if(!$access['habilitado']||!in_array('revisor',$access['roles'],true)||!cert_directory_role_eligible($target))throw new DomainException('Seleccione un revisor habilitado.');
+          if($saveAndSend){
+            if(($_POST['validado']??'')!=='1')throw new DomainException('Marque la verificación de los datos y respaldo antes de enviar.');
+          }else{
           $s=$conn->prepare('SELECT version,hash_datos,analista_id FROM cert_validacion_datos WHERE solicitud_id=? FOR UPDATE');
           $s->bind_param('i',$id);$s->execute();$validation=$s->get_result()->fetch_assoc();$s->close();
           if(!$validation||(int)$validation['version']!==$version||$validation['hash_datos']!==$snapshot||(int)$validation['analista_id']!==$eid||($_POST['validado']??'')!=='1')throw new DomainException('Valide los datos de RRHH y guarde el borrador actualizado antes de enviarlo.');
           if(!$current||$body!==($draft['contenido']??null))throw new DomainException('Guarde y revise el borrador antes de enviarlo.');
-        } else {
+          }
+        }
+        if(!$sending||$saveAndSend){
           $s=$conn->prepare('INSERT INTO cert_borradores(solicitud_id,contenido,pdf,autor_id) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE contenido=VALUES(contenido),pdf=VALUES(pdf),autor_id=VALUES(autor_id),version=version+1');
           $s->bind_param('issi',$id,$body,$pdf,$eid);$s->execute();$s->close();
           if($target>0){$ra=cert_access_get($conn,$target);if(!$ra['habilitado']||!in_array('revisor',$ra['roles'],true)||!cert_directory_role_eligible($target))throw new DomainException('Seleccione un revisor habilitado.');}
@@ -361,15 +367,15 @@ try {
             $s->bind_param('iissi',$id,$newVersion,$json,$snapshot,$eid);$s->execute();$s->close();
           }else{$s=$conn->prepare('DELETE FROM cert_validacion_datos WHERE solicitud_id=?');$s->bind_param('i',$id);$s->execute();$s->close();}
         }
-        $next=$action==='enviar'?'revision':'asignada';
-        if($action==='enviar'){
+        $next=$sending?'revision':'asignada';
+        if($sending){
           $s=$conn->prepare("UPDATE cert_flujo SET etapa='revision',revisor_id=? WHERE solicitud_id=?");$s->bind_param('ii',$target,$id);$s->execute();$s->close();
         }
-        $event=$action==='enviar'?'elaborar':'guardar_borrador';$dest=$action==='enviar'?$target:null;
+        $event=$sending?'elaborar':'guardar_borrador';$dest=$sending?$target:null;
         $s=$conn->prepare("INSERT INTO cert_flujo_auditoria(solicitud_id,actor_id,accion,anterior,nuevo,destino_id,observacion) VALUES (?,?,?,'asignada',?,?,?)");
-        $note=$action==='enviar'&&$structured&&$stale?'Enviado a revisión con corte laboral registrado al '.$cutoff.'; requiere actualización antes de remitir a firma.':'Borrador de certificación';$s->bind_param('iissis',$id,$eid,$event,$next,$dest,$note);$s->execute();$s->close();$conn->commit();
+        $note=$sending&&$structured&&$stale?'Enviado a revisión con corte laboral registrado al '.$cutoff.'; requiere actualización antes de remitir a firma.':'Borrador de certificación';$s->bind_param('iissis',$id,$eid,$event,$next,$dest,$note);$s->execute();$s->close();$conn->commit();
       }catch(Throwable $e){$conn->rollback();throw $e;}
-      header('Location: '.($action==='enviar'?'panel.php?tab=analista&ok=1':'elaborar.php?id='.$id.'&ok=1'));exit;
+      header('Location: '.($sending?'panel.php?tab=analista&ok=1':'elaborar.php?id='.$id.'&ok=1'));exit;
     }catch(DomainException $e){$error=$e->getMessage();}catch(Throwable $e){error_log('Certificaciones: borrador '.get_class($e));$error='No se pudo guardar el documento.';}
  }
  $validated=false;
@@ -547,7 +553,7 @@ include __DIR__.'/../../../header.php';
 <small class="text-muted">Total salario, representación y planilla adicional se transcriben según el respaldo. Ingrese 0 cuando corresponda; no se rellenan montos ausentes.</small>
 <?php else:?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($error&&$canEdit?(string)($_POST['contenido']??''):($savedContent??$initial??''))?></textarea><?php endif;?>
 <?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>" <?=$revisorPreferido===(int)$rev['employee_id']?'selected':''?>><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
-<?php if($canEdit):?><p id="cert-send-hint" class="small text-muted mt-2" role="status"></p><?php endif;?><div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$inactive&&!$medicionValida):?><small class="text-warning align-self-center">Pendiente de corroborar la baja y el tiempo de servicio.</small><?php endif;?><?php if($canEdit&&$draft):?><button id="cert-send" name="accion" value="enviar" class="btn btn-sm btn-primary">Enviar a revisión</button><?php endif;?></div>
+<?php if($canEdit):?><p id="cert-send-hint" class="small text-muted mt-2" role="status"></p><?php endif;?><div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$inactive&&!$medicionValida):?><small class="text-warning align-self-center">Pendiente de corroborar la baja y el tiempo de servicio.</small><?php endif;?><?php if($canEdit&&($draft||$prestaciones)):?><button id="cert-send" name="accion" value="<?=$prestaciones?'guardar_enviar':'enviar'?>" class="btn btn-sm btn-primary" disabled><?=$prestaciones?'Guardar y enviar a revisión':'Enviar a revisión'?></button><?php endif;?></div>
 </form><?php endif;?>
 <hr><details <?=$canEdit&&($history[0]['accion']??'')==='corregir'?'open':''?>><summary class="small fw-semibold">Historial de la solicitud</summary>
 <?php $actions=['prueba_pin_correcta'=>'Prueba de PIN correcta (sin emisión)','prueba_pin_fallida'=>'Prueba de PIN rechazada','devolver_firma'=>'Devuelto al revisor por firmante','corregir'=>'Devuelto al analista','remitir_firma'=>'Aprobado y enviado a firma','guardar_borrador'=>'Borrador guardado','elaborar'=>'Enviado a revisión'];foreach($history as $h):?><div class="small border-bottom py-2"><strong><?=el_e($actions[$h['accion']]??$h['accion'])?></strong><div><?=el_e($actorNames[(int)$h['actor_id']]??('Funcionario #'.$h['actor_id']))?> · <?=el_e($h['fecha'])?></div><?php if(trim($h['observacion'])!==''):?><div style="white-space:pre-wrap"><?=el_e($h['observacion'])?></div><?php endif;?></div><?php endforeach;?></details></div></div></div></div></div>
@@ -604,6 +610,7 @@ include __DIR__.'/../../../header.php';
  const validated=<?= $validated?'true':'false' ?>;
  const structured=<?= ($structured&&!$manual)?'true':'false' ?>;
  const manual=<?= $manual?'true':'false' ?>;
+ const saveAndSend=<?= $prestaciones?'true':'false' ?>;
  const manualSaved=<?=json_encode($manualSaved,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
  const stale=<?= $stale?'true':'false' ?>;
  const medicionValida=<?= $medicionValida?'true':'false' ?>;
@@ -611,11 +618,12 @@ include __DIR__.'/../../../header.php';
  const reviewer=form.elements.revisor;
  const blockers=()=>{
    const b=[];
-   if(!ready)b.push('Actualice la vista previa.');
+   if(!ready)b.push(previewError?'No se pudo generar PDF: '+previewError:'Actualice la vista previa.');
    if(!checked.checked)b.push('Marque la verificación de datos.');
    if(!reviewer.value)b.push('Seleccione el revisor.');
    if(manual&&/\{\{|\}\}/.test(input.value))b.push('Complete las variables pendientes antes de enviar.');
-   if(!validated||saved===null||!same())b.push('Guarde el borrador con los datos verificados.');
+   if(!saveAndSend&&(!validated||saved===null||!same()))b.push('Guarde el borrador con los datos verificados.');
+   if(saveAndSend){try{const d=JSON.parse(input.value);if(!d.initials||!d.initials.trim())b.push('Ingrese las iniciales de control.');if(!d.patronal||!d.patronal.trim()||d.patronal.includes('{{'))b.push('Ingrese y aplique el número patronal verificado.');}catch(e){b.push('El contenido del documento no es válido.');}}
    if((structured||payroll||manual)&&!form.elements.referencia.value.trim())b.push('Ingrese la referencia de correspondencia.');
    if(structured&&(!medicionValida||stale||!form.elements.motivo.value.trim()||!form.elements.iniciales.value.trim()))b.push('Complete y verifique los datos laborales.');
    return b;
@@ -628,11 +636,11 @@ include __DIR__.'/../../../header.php';
  const payrollSaved=<?=json_encode($payrollSaved,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
  const endpoint=new URL(location.pathname,location.origin);
  endpoint.searchParams.set('id',<?= (int)$id ?>);endpoint.searchParams.set('preview','1');
- let timer, controller, seq=0, url=null, ready=false;
+ let timer, controller, seq=0, url=null, ready=false, previewError='';
  const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(manual?manualSaved!==null&&input.value===JSON.stringify(manualSaved):structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim()===savedFields[1]):(payroll?payrollSaved!==null&&input.value===JSON.stringify(payrollSaved):input.value.trim()===saved));
  const sync=()=>{if(send){send.disabled=requirements();send.title=blockers().join(' ');}const hint=document.getElementById('cert-send-hint');if(hint)hint.textContent=blockers().join(' ');};
  function invalidate(){
-   clearTimeout(timer);if(controller)controller.abort();seq++;ready=false;sync();
+   clearTimeout(timer);if(controller)controller.abort();seq++;ready=false;previewError='';sync();
    open.removeAttribute('href');open.classList.add('disabled');open.setAttribute('aria-disabled','true');
    status.textContent='Cambios pendientes de vista previa';
  }
@@ -646,14 +654,14 @@ include __DIR__.'/../../../header.php';
      const old=url;url=URL.createObjectURL(blob);frame.src=url+'#toolbar=0&navpanes=0&view=FitH';open.href=url;open.classList.remove('disabled');open.removeAttribute('aria-disabled');
      if(old)URL.revokeObjectURL(old);
      ready=true;status.textContent=same()&&saved!==null?'Vista actualizada · guardada':'Vista actualizada · sin guardar';sync();
-   }catch(e){if(ticket!==seq||e.name==='AbortError')return;status.textContent='Vista previa: '+(e.message||'No disponible');ready=false;sync();}
+   }catch(e){if(ticket!==seq||e.name==='AbortError')return;previewError=e.message||'No disponible';status.textContent='Vista previa: '+previewError;ready=false;sync();}
  }
  checked.addEventListener('change',sync);
  reviewer.addEventListener('change',sync);
  if(corte)corte.addEventListener('change',sync);
  for(const field of [form.elements.referencia,...(structured?[form.elements.motivo,form.elements.iniciales]:[input])])field.addEventListener('input',()=>{invalidate();timer=setTimeout(render,650);});
  document.getElementById('cert-refresh').addEventListener('click',render);
- form.addEventListener('submit',e=>{if(send&&e.submitter===send&&requirements())e.preventDefault();});
+ form.addEventListener('submit',e=>{if(send&&e.submitter===send){if(requirements()){e.preventDefault();return;}if(saveAndSend&&!confirm('Se guardará la versión actual y se enviará al revisor seleccionado. ¿Continuar?'))e.preventDefault();}});
  window.addEventListener('pagehide',()=>{if(url)URL.revokeObjectURL(url);});
  if(manual){
    const root=document.getElementById('editor-paragraphs'),initials=document.getElementById('editor-initials');
