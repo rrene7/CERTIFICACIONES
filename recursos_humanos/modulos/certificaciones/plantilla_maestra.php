@@ -89,6 +89,9 @@ function cert_master_pdf(array $r,string $body,?array $signer=null,?string $sign
         $p->MultiCell(0,5.4,cert_master_text($line),0,$center?'C':'J');
         $p->Ln(3);
     }
+    if($r['tipo_certificacion']==='Prestaciones CSS'&&$editor!==null){
+        $p->SetFont('Arial','',8);$p->MultiCell(0,4,cert_master_text('MINSEG No. PATRONAL '.($editor['patronal']??'{{patronal}}')),0,'L');
+    }
     if($corporativa){
         if($p->GetY()>235)throw new DomainException('El contenido invade el espacio de vigencia. Reduzca el texto.');
         $p->SetY(235);$p->SetFont('Arial','I',8);
