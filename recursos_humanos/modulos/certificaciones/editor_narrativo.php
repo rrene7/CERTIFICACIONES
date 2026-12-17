@@ -48,6 +48,11 @@ function cert_editor_clean(string $raw,bool $preview=false): array {
         if(!is_string($v)||mb_strlen($v)>80||preg_match('/[\x00-\x1F{}\[\]]/u',$v))throw new DomainException('Número de control inválido.');
         $result['control']=trim($v);
     }
+    if(array_key_exists('patronal',$data)){
+        $v=$data['patronal'];
+        if(!is_string($v)||mb_strlen($v)>80||($v!=='{{patronal}}'&&preg_match('/[\x00-\x1F{}\[\]]/u',$v)))throw new DomainException('Número patronal inválido.');
+        $result['patronal']=trim($v)?:'{{patronal}}';
+    }
     return $result;
 }
 function cert_editor_body(string $raw,bool $preview=false): string {
