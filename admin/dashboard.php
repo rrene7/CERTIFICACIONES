@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__.'/../includes/check_auth.php';
 require_once __DIR__.'/../db.php';
-require_once __DIR__.'/../recursos_humanos/modulos/certificaciones/accesos.php';
+require_once __DIR__.'/../includes/cert_sso.php';
 header('Cache-Control: private, no-store');
 $uid=(int)($_SESSION['usuario_id']??0);
 $admin=false;
@@ -9,7 +9,7 @@ try{
  $q=$conn->prepare("SELECT r.nombre AS rol FROM usuarios u JOIN roles r ON r.id=u.rol_id WHERE u.id=? AND u.activo=1");
  $q->bind_param('i',$uid);$q->execute();$row=$q->get_result()->fetch_assoc();$q->close();
  if(!$row){http_response_code(403);exit('Acceso denegado');}
- $admin=($_SESSION['usuario_rol']??'')==='admin'&&$row['rol']==='admin';
+ $admin=cert_general_admin($conn);
 }catch(Throwable $e){error_log('Certificaciones inicio: '.get_class($e));http_response_code(503);exit('No se pudo verificar el acceso al panel principal.');}
 $titulo='Panel principal';
 include __DIR__.'/../header.php';
