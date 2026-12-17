@@ -7,7 +7,16 @@ require_once __DIR__ . '/cert_sso.php';
 
 // Diagnóstico por etapa. Nunca registrar credenciales, cookies, tokens, nombres ni respuestas completas.
 function cert_institutional_diag(string $stage,array $details=[]): void {
-    error_log('[CERT-AUTH] '.json_encode(['stage'=>$stage]+$details,JSON_UNESCAPED_SLASHES));
+    $GLOBALS['cert_auth_diagnostic']=['stage'=>$stage]+$details;
+    error_log('[CERT-AUTH] '.json_encode($GLOBALS['cert_auth_diagnostic'],JSON_UNESCAPED_SLASHES));
+}
+
+function cert_institutional_local_diagnostic(): string {
+    // Display only on direct loopback; never trust forwarded headers.
+    if(!in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true))return '';
+    $d=$GLOBALS['cert_auth_diagnostic']??[];
+    if(!$d)return '';
+    return 'Diagnóstico local: '.json_encode($d,JSON_UNESCAPED_SLASHES);
 }
 
 function cert_institutional_request(array $fields, ?string $rrhhSessionId = null): ?string {
