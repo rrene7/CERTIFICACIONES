@@ -38,6 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['auth_method'] ?? '') === '
             header('Location: admin/dashboard.php'); exit;
         }
         $error = 'No fue posible validar sus credenciales institucionales o su acceso no está habilitado.';
+        if($diagnostic=cert_institutional_local_diagnostic())$error.=' '.$diagnostic;
     }
 }
 
