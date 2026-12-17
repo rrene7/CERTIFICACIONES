@@ -23,7 +23,7 @@ require_once __DIR__ . '/includes/security.php';
 <body>
 <nav class="navbar navbar-expand-md navbar-dark" style="background:#003366;">
   <div class="container-fluid">
-    <a class="navbar-brand d-flex align-items-center" href="/rendicion_cuentas/login.php">
+    <a class="navbar-brand d-flex align-items-center" href="<?= isset($_SESSION['usuario_id']) ? '/rendicion_cuentas/admin/dashboard.php' : '/rendicion_cuentas/login.php' ?>">
       <img src="<?= htmlspecialchars(defined('APP_LOGO') ? APP_LOGO : '/rendicion_cuentas/assets/img/images/escudo_policia.png') ?>" alt="Logo" style="height:56px;" class="me-2">
       <span class="fw-semibold"><?= htmlspecialchars(defined('APP_NAME') ? APP_NAME : 'Sistema de Recursos Humanos') ?></span>
     </a>
@@ -35,7 +35,7 @@ require_once __DIR__ . '/includes/security.php';
     <div class="collapse navbar-collapse" id="topNav">
       <ul class="navbar-nav ms-auto align-items-center gap-2">
         <li class="nav-item">
-          <a class="nav-link text-white" href="/rendicion_cuentas/login.php"><i class="fa-solid fa-house"></i> Inicio</a>
+          <a class="nav-link text-white" href="<?= isset($_SESSION['usuario_id']) ? '/rendicion_cuentas/admin/dashboard.php' : '/rendicion_cuentas/login.php' ?>"><i class="fa-solid fa-house"></i> Inicio</a>
         </li>
         <li class="nav-item d-none d-md-block">
           <span class="nav-link text-white"><i class="fa-solid fa-user"></i> <?= htmlspecialchars($_SESSION['usuario_nombre'] ?? 'Invitado') ?></span>
