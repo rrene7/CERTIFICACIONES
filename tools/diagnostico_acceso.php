@@ -14,23 +14,32 @@ try{
  diag('Elegible',cert_directory_role_eligible($eid));
  diag('Acceso Certificaciones',cert_access_get($conn,$eid));
  $s=$conn->prepare('SELECT i.usuario_id,u.activo FROM cert_identidades i LEFT JOIN usuarios u ON u.id=i.usuario_id WHERE i.employee_id=?');$s->bind_param('i',$eid);$s->execute();diag('Identidad local',$s->get_result()->fetch_assoc());$s->close();
- $cols=$pdo->query('SHOW COLUMNS FROM users')->fetchAll(PDO::FETCH_COLUMN);
- $safe=array_values(array_intersect(['id','employee_id','is_active','active','enabled','activo','role_id'],$cols));
- if(in_array('employee_id',$safe,true)){
-   $q=$pdo->prepare('SELECT '.implode(',',$safe).' FROM users WHERE employee_id=?');$q->execute([$eid]);diag('Cuentas RRHH asociadas',$q->fetchAll());
- }else diag('Cuentas RRHH','No se reconoce columna employee_id');
+ try{
+   $cols=$pdo->query('SHOW COLUMNS FROM users')->fetchAll(PDO::FETCH_COLUMN);
+   $safe=array_values(array_intersect(['id','employee_id','is_active','active','enabled','activo','role_id'],$cols));
+   if(in_array('employee_id',$safe,true)){
+     $q=$pdo->prepare('SELECT '.implode(',',$safe).' FROM users WHERE employee_id=?');$q->execute([$eid]);diag('Cuentas RRHH asociadas',$q->fetchAll());
+   }else diag('Cuentas RRHH','No se reconoce columna employee_id');
+ }catch(PDOException $ex){
+   diag('Cuentas RRHH asociadas',['estado'=>'No consultables mediante la conexion de directorio','sqlstate'=>$ex->getCode(),'codigo_mysql'=>$ex->errorInfo[1]??null]);
+   echo "Se conserva el aislamiento de la tabla de autenticacion. Continuando diagnostico...\n";
+ }
  $root=getenv('CERT_RRHH_ROOT')?:dirname(__DIR__,2).'/rrhh2029';
  diag('RRHH local disponible',is_file($root.'/public/index.php'));
  if(is_file($root.'/config/app.php')){
    $cfg=require $root.'/config/app.php';
    diag('Ruta cookie RRHH',$cfg['session_cookie_path']??'(predeterminada por RRHH)');
    diag('Tiempo de inactividad',$cfg['session_idle_timeout']??null);
+   $front=$root.'/public/index.php';
+   if(is_readable($front)){$src=file_get_contents($front);diag('RRHH front controller menciona certificaciones',stripos($src,'certificaciones')!==false);}
+   unset($cfg,$src);
  }
  $url=trim((string)CERT_INSTITUTIONAL_AUTH_URL);
  diag('Servicio configurado',$url!=='');
+ diag('Servicio destino',['host'=>parse_url($url,PHP_URL_HOST),'puerto'=>parse_url($url,PHP_URL_PORT),'ruta'=>parse_url($url,PHP_URL_PATH)]);
  diag('HTTPS',parse_url($url,PHP_URL_SCHEME)==='https');
  diag('Extension cURL',function_exists('curl_init'));
- diag('Clave publica valida',cert_institutional_public_key()!==false);
+ try{diag('Clave publica valida',cert_institutional_public_key()!==false);}catch(Throwable $ex){diag('Clave publica valida',false);}
  $ca=trim((string)CERT_INSTITUTIONAL_CA_FILE);
  diag('CA personalizada', $ca===''?'No configurada':(is_file($ca)?'Disponible':'Archivo no encontrado'));
  if($url!==''&&parse_url($url,PHP_URL_SCHEME)==='https'&&function_exists('curl_init')&&($ca===''||is_file($ca))){
