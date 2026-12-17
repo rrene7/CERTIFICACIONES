@@ -3,7 +3,7 @@ require_once __DIR__ . '/includes/cert_session.php';
 cert_session_start();
 if (($_SESSION['cert_auth_source']??'')==='institutional_token') {
     require_once __DIR__.'/includes/check_auth.php';
-    header('Location: recursos_humanos/modulos/certificaciones/panel.php');exit;
+    header('Location: admin/dashboard.php');exit;
 }
 include __DIR__ . "/db.php";
 require_once __DIR__ . "/includes/security.php";
@@ -35,7 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['auth_method'] ?? '') === '
         catch(Throwable $ex){error_log('Certificaciones: autenticación institucional no disponible '.get_class($ex));$institucionalOk=false;}
         if ($institucionalOk) {
             session_write_close();
-            header('Location: recursos_humanos/modulos/certificaciones/panel.php'); exit;
+            header('Location: admin/dashboard.php'); exit;
         }
         $error = 'No fue posible validar sus credenciales institucionales o su acceso no está habilitado.';
     }
