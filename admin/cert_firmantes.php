@@ -3,11 +3,9 @@ require_once __DIR__.'/../includes/check_auth.php';
 require_once __DIR__.'/../includes/security.php';
 require_once __DIR__.'/../db.php';
 require_once __DIR__.'/../recursos_humanos/modulos/certificaciones/firma_pin.php';
+require_once __DIR__.'/../includes/cert_sso.php';
 $uid=(int)($_SESSION['usuario_id']??0);
-if(!$uid||($_SESSION['usuario_rol']??'')!=='admin'){http_response_code(403);exit('Acceso denegado');}
-$s=$conn->prepare("SELECT u.id FROM usuarios u JOIN roles r ON r.id=u.rol_id WHERE u.id=? AND u.activo=1 AND r.nombre='admin'");
-$s->bind_param('i',$uid);$s->execute();$ok=$s->get_result()->fetch_assoc();$s->close();
-if(!$ok){http_response_code(403);exit('Acceso denegado');}
+if(!cert_general_admin($conn)){http_response_code(403);exit('Acceso denegado');}
 header('Cache-Control: private, no-store');
 function fs_e($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 $error='';$mfaRows=[];$mfaAudit=[];$auditRows=[];$registered=[];$rows=[];$rrhh=[];$cargoUnavailable=false;$q=trim((string)($_GET['q']??''));
