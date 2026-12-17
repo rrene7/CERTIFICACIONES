@@ -4,12 +4,12 @@ function cert_eval_type(string $type): bool {
     return in_array($type,['Certificación de puntajes — Activos','Certificación de puntajes — Inactivos'],true);
 }
 function cert_eval_score($v): ?string {
-    if(!is_scalar($v)||!preg_match('/^(?:0|[1-9]\d{0,2})(?:\.\d{1,4})?$/D',(string)$v)||(float)$v>100)return null;
+    if((!is_string($v)&&!is_int($v)&&!is_float($v))||!preg_match('/^(?:0|[1-9]\d{0,2})(?:\.\d{1,4})?$/D',(string)$v)||(float)$v>100)return null;
     return rtrim(rtrim(number_format((float)$v,4,'.',''),'0'),'.')?:'0';
 }
 function cert_eval_source(PDO $pdo,int $id): array {
     try{
-        $q=$pdo->prepare('SELECT evaluation_year,performance_score,service_score,conduct_score FROM employee_evaluations WHERE employee_id=? ORDER BY evaluation_year,id');
+        $q=$pdo->prepare('SELECT evaluation_year,performance_score,service_score,conduct_score FROM employee_evaluations WHERE employee_id=? ORDER BY evaluation_year');
         $q->execute([$id]);$group=[];
         foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
             $y=(string)$r['evaluation_year'];if(!preg_match('/^(19|20)\d{2}$/D',$y))continue;
@@ -42,7 +42,7 @@ function cert_eval_body(array $person,string $type,string $raw,bool $preview=fal
     $out['rows']=[];$years=[];$manual=false;
     foreach($rows as $row){
         if(!is_array($row)||array_keys($row)!==[0,1,2,3])throw new DomainException('Cada fila requiere año y tres puntajes.');
-        $y=(string)$row[0];$valid=preg_match('/^(19|20)\d{2}$/D',$y)&&(int)$y<=(int)(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y');
+        $y=is_string($row[0])||is_int($row[0])?(string)$row[0]:'';$valid=preg_match('/^(19|20)\d{2}$/D',$y)&&(int)$y<=(int)(new DateTimeImmutable('now',new DateTimeZone('America/Panama')))->format('Y');
         if(!$valid||isset($years[$y])){if(!$preview)throw new DomainException('Año inválido, futuro o repetido.');$y='';}
         if($y!=='')$years[$y]=true;
         $scores=[];for($i=1;$i<4;$i++){$v=cert_eval_score($row[$i]);if($v===null&&!$preview)throw new DomainException('Registre los tres puntajes válidos de cada año; no sustituya faltantes por cero.');$scores[]=$v??'';}
