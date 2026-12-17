@@ -4,8 +4,9 @@ require_once __DIR__ . '/includes/security.php';
 require_once __DIR__ . '/includes/config.php';
 
 // Solo admin
-$rol = $_SESSION['usuario_rol'] ?? '';
-if ($rol !== 'admin') { header('Location: /rendicion_cuentas/perfil.php'); exit; }
+require_once __DIR__.'/db.php';
+require_once __DIR__.'/includes/cert_sso.php';
+if (!cert_general_admin($conn)) { http_response_code(403); exit('Acceso denegado'); }
 
 // CSRF helpers (compatibilidad)
 if (!function_exists('csrf_verify')) {
