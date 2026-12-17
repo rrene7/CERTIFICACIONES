@@ -6,6 +6,7 @@ require_once __DIR__.'/flujo.php';
 require_once __DIR__.'/atencion_presencial.php';
 require_once __DIR__.'/drp.php';
 require_once __DIR__.'/rrhh_ficha_css.php';
+require_once __DIR__.'/rrhh_prestaciones_css.php';
 require_once __DIR__.'/solicitud_datos.php';
 require_once __DIR__.'/rrhh_calculo_vigente.php';
 require_once __DIR__.'/rrhh_mnj_ultimo.php';
@@ -52,7 +53,7 @@ try {
  }
  $drp=$r['tipo_certificacion']==='DRP';$drpMeta=null;
  if($drp){cert_drp_install($conn);$drpMeta=cert_drp_get($conn,$id);if(!$drpMeta||!$presencial){http_response_code(422);exit('DRP requiere una solicitud institucional vinculada.');}$manual=true;}
- $ficha=$r['tipo_certificacion']==='Ficha CSS';if($ficha)$manual=true;
+ $ficha=$r['tipo_certificacion']==='Ficha CSS';$prestaciones=$r['tipo_certificacion']==='Prestaciones CSS';if($ficha||$prestaciones)$manual=true;
  $datosSolicitud=cert_solicitud_datos_get($conn,$id);
  $siacap=$r['tipo_certificacion']==='SIACAP';
  $payroll=$r['tipo_certificacion']==='Desglose salarial';
@@ -380,7 +381,7 @@ try {
  if(is_string($savedContent)&&preg_match('~^\[\[REF:([A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4})\]\]\n\n~',$savedContent,$rm)){
     $savedReference=$rm[1];$savedContent=substr($savedContent,strlen($rm[0]));
  }
- $manualData=$manualSaved??($drp&&$persona?cert_drp_seed($persona,$drpMeta):null)??($ficha&&$persona?cert_ficha_seed($persona):null)??['initials'=>'','paragraphs'=>[['text'=>'','align'=>'J','style'=>'','size'=>11]]];
+ $manualData=$manualSaved??($drp&&$persona?cert_drp_seed($persona,$drpMeta):null)??($ficha&&$persona?cert_ficha_seed($persona):null)??($prestaciones&&$persona?cert_prestaciones_seed($persona):null)??['initials'=>'','paragraphs'=>[['text'=>'','align'=>'J','style'=>'','size'=>11]]];
  if($manual&&$error){try{$manualData=cert_editor_clean((string)($_POST['contenido']??''),true);}catch(DomainException $ex){}}
  $payrollSaved=$payroll?cert_payroll_extract($draft['contenido']??null):null;
  $payrollData=$payrollSaved??[];
@@ -474,7 +475,7 @@ include __DIR__.'/../../../header.php';
 <button name="accion" value="corregir" class="btn btn-sm btn-outline-secondary w-100">Devolver al analista</button></form>
 <?php else:?><p class="small text-muted">No existe un borrador guardado.</p><?php endif;?>
 <?php else:?><p class="small text-muted">Hoja institucional común. <?php if($initial!==null):?>Formato preliminar cargado automáticamente. Los campos entre dobles llaves requieren información verificada antes de enviar.<?php else:?>Formato específico pendiente de recepción.<?php endif;?> El PDF no tiene validez oficial.</p>
-<?php if($canEdit&&!$drp&&!$ficha):?><div class="border rounded p-2 mb-3"><label class="small fw-semibold d-block mb-1">Modalidad de elaboración</label><div class="d-flex flex-wrap gap-2"><a class="btn btn-sm <?=$manual?'btn-outline-secondary':'btn-primary'?>" href="?id=<?=$id?>&amp;modalidad_editor=automatico" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Plantilla automática</a><a class="btn btn-sm <?=$manual?'btn-primary':'btn-outline-secondary'?>" href="?id=<?=$id?>&amp;modalidad_editor=manual" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Editor narrativo</a></div><small class="text-muted">La modalidad queda registrada al guardar. Los controles de revisión y firma se mantienen.</small></div><?php endif;?>
+<?php if($canEdit&&!$drp&&!$ficha&&!$prestaciones):?><div class="border rounded p-2 mb-3"><label class="small fw-semibold d-block mb-1">Modalidad de elaboración</label><div class="d-flex flex-wrap gap-2"><a class="btn btn-sm <?=$manual?'btn-outline-secondary':'btn-primary'?>" href="?id=<?=$id?>&amp;modalidad_editor=automatico" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Plantilla automática</a><a class="btn btn-sm <?=$manual?'btn-primary':'btn-outline-secondary'?>" href="?id=<?=$id?>&amp;modalidad_editor=manual" onclick="return confirm('Los cambios no guardados se perderán. ¿Continuar?')">Editor narrativo</a></div><small class="text-muted">La modalidad queda registrada al guardar. Los controles de revisión y firma se mantienen.</small></div><?php endif;?>
 <?php if($structured&&$canEdit&&!$siacap&&!$manual):?><form method="post" class="border rounded p-2 mb-3"><?=csrf_input()?><label class="form-label small fw-semibold">Alcance de certificación laboral</label><div class="d-flex gap-2"><select class="form-select form-select-sm" name="alcance"><option value="completo" <?=(!$ultimo&&!$narrativa)?'selected':''?>>Historial laboral completo</option><?php if($isMnj):?><option value="ultimo" <?=$ultimo?'selected':''?>>Último nombramiento (intervalo calendario)</option><?php endif;?><option value="narrativa" <?=$narrativa?'selected':''?>>Historial laboral narrativo</option></select><button class="btn btn-sm btn-outline-primary" name="accion" value="cambiar_alcance">Aplicar</button></div><small class="text-muted">Al cambiar la modalidad, vuelva a validar y guardar el borrador.</small></form><?php endif;?>
 <?php if($narrativa):?><div class="alert <?=$medicionValida?'alert-info':'alert-warning'?> small"><?=$medicionValida?'Narrativa de acciones registradas. Verifique todos los actos y su respaldo antes de validar.':'No se pudo corroborar la trayectoria documental.'?></div><?php endif;?><?php if($ultimo):?><div class="alert <?=$medicionValida?'alert-info':'alert-warning'?> small">Último nombramiento: <?=$medicionValida?'fechas registradas verificadas. No certifica tiempo efectivo ni continuidad.':'No se pudo corroborar el último nombramiento.'?><?php if(!empty($persona['ultimo_nombramiento'])):?> Inicio: <?=el_e(cert_mnj_fecha($persona['ultimo_nombramiento']['inicio']))?>.<?php endif;?></div><?php endif;?>
 <?php if($bajaCandidata):?><div class="small text-muted mb-2">Salida según acción RRHH: <strong><?=el_e(cert_mnj_fecha($bajaCandidata['fecha_baja']))?></strong> · <?=el_e($bajaCandidata['accion'])?>.<?php if($bajaCandidata['fecha_estado']!==$bajaCandidata['fecha_baja']):?> Fecha administrativa: <?=el_e($bajaCandidata['fecha_estado']??'No registrada')?>.<?php endif;?></div><?php endif;?>
@@ -505,6 +506,16 @@ include __DIR__.'/../../../header.php';
 <label class="small">Año de retorno</label><input id="ficha-anio_retorno" type="number" min="1900" max="<?=el_e(substr($today,0,4))?>" class="form-control form-control-sm mb-2">
 <label class="form-check small mb-2"><input id="ficha-confirmar" type="checkbox" class="form-check-input"> Verifiqué el respaldo y la referencia normativa.</label>
 <button id="ficha-aplicar" type="button" class="btn btn-sm btn-outline-primary w-100">Aplicar al documento</button><div id="ficha-aviso" class="small text-muted mt-2" role="status"></div></details>
+<?php endif;?>
+<?php if($prestaciones&&$persona):?>
+<details class="border rounded p-2 mb-3" open><summary class="small fw-semibold">Datos verificados de Planillas</summary>
+<small class="text-muted d-block my-2">Transcriba las fechas desde el respaldo de Planillas, no desde la fecha de incapacidad.</small>
+<label class="small" for="pre-ultimo">Último día pagado</label><input id="pre-ultimo" type="date" max="<?=el_e($today)?>" class="form-control form-control-sm mb-2">
+<label class="small" for="pre-descuento">¿Existen días pagados de más?</label><select id="pre-descuento" class="form-select form-select-sm mb-2"><option value="">Seleccione según respaldo</option><option value="si">Sí</option><option value="no">No</option></select>
+<div id="pre-periodo" hidden><label class="small" for="pre-desde">Desde</label><input id="pre-desde" type="date" class="form-control form-control-sm mb-2"><label class="small" for="pre-hasta">Hasta</label><input id="pre-hasta" type="date" class="form-control form-control-sm mb-2"></div>
+<label class="small" for="pre-patronal">Número patronal verificado</label><input id="pre-patronal" class="form-control form-control-sm mb-2" maxlength="80" placeholder="Según registro institucional">
+<label class="form-check small mb-2"><input id="pre-confirmar" type="checkbox" class="form-check-input"> Verifiqué los pagos, descuentos y número patronal con el respaldo institucional.</label>
+<button id="pre-aplicar" type="button" class="btn btn-sm btn-outline-primary w-100">Aplicar al documento</button><div id="pre-aviso" class="small text-muted mt-2" role="status"></div></details>
 <?php endif;?>
 <label class="form-label small" for="editor-initials">Iniciales de control</label>
 <input id="editor-initials" class="form-control form-control-sm mb-2" maxlength="40" value="<?=el_e($manualData['initials'])?>">
@@ -777,6 +788,21 @@ include __DIR__.'/../../../header.php';
      let count=0;
      for(const el of root.children){const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=walker.nextNode()){let t=n.nodeValue;for(const [a,b] of replacements)if(t.includes(a)){t=t.split(a).join(b);count++;}n.nodeValue=t;}}
      changed();checked.checked=false;sync();msg.textContent=count?'Datos aplicados. Revise la hoja y guarde.':'No quedan marcadores coincidentes; puede editar directamente la hoja.';
+   };
+   <?php endif;?>
+   <?php if($prestaciones&&$persona):?>
+   const pre=k=>document.getElementById('pre-'+k);
+   pre('descuento').onchange=()=>{pre('periodo').hidden=pre('descuento').value!=='si';};
+   pre('aplicar').onclick=()=>{
+     const msg=pre('aviso'),ultimo=pre('ultimo').value,mode=pre('descuento').value,desde=pre('desde').value,hasta=pre('hasta').value,patronal=pre('patronal').value.trim();
+     if(!pre('confirmar').checked){msg.textContent='Confirme el respaldo de Planillas.';return;}
+     if(!ultimo||!pre('ultimo').checkValidity()||!mode||!patronal||/[{}\[\]\x00-\x1f]/.test(patronal)){msg.textContent='Complete la fecha, condición de descuentos y número patronal.';return;}
+     if(mode==='si'&&(!desde||!hasta||!pre('desde').checkValidity()||!pre('hasta').checkValidity()||desde>hasta)){msg.textContent='Revise el intervalo de días pagados de más.';return;}
+     const fmt=v=>{const [y,m,d]=v.split('-').map(Number);return d+' de '+['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'][m-1]+' de '+y;};
+     const replacements=[['{{fecha_pago_final}}',fmt(ultimo)],['{{observacion_descuento}}',mode==='si'?'Los días pagados de más del '+fmt(desde)+' al '+fmt(hasta)+' serán descontados a su reintegro.':'Según el respaldo verificado de Planillas, no se registran días pagados de más para descuento al reintegro.'],['{{patronal}}',patronal]];
+     let count=0;
+     for(const el of root.children){const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=walker.nextNode()){let t=n.nodeValue;for(const [a,b] of replacements)if(t.includes(a)){t=t.split(a).join(b);count++;}n.nodeValue=t;}}
+     changed();checked.checked=false;sync();msg.textContent=count?'Datos aplicados. Revise y guarde el borrador.':'No quedan marcadores coincidentes. Si necesita corregir datos aplicados, edite la hoja.';
    };
    <?php endif;?>
    collectManual();record();
