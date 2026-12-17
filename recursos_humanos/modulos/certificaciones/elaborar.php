@@ -3,6 +3,7 @@ require_once __DIR__.'/../../../includes/check_auth.php';
 require_once __DIR__.'/../../../includes/security.php';
 require_once __DIR__.'/../../../db.php';
 require_once __DIR__.'/flujo.php';
+require_once __DIR__.'/catalogo.php';
 require_once __DIR__.'/atencion_presencial.php';
 require_once __DIR__.'/drp.php';
 require_once __DIR__.'/rrhh_ficha_css.php';
@@ -43,7 +44,7 @@ try {
  $canReview=$r&&$r['estado']==='pendiente'&&$r['etapa']==='revision'&&cert_actor_has($actor,'revisor')&&(int)$r['revisor_id']===$eid;
  $canSign=$r&&$r['estado']==='pendiente'&&$r['etapa']==='firma'&&cert_actor_has($actor,'firmante')&&(int)$r['firmante_id']===$eid;
  if(!$canEdit&&!$canReview&&!$canSign){http_response_code(403);exit('Solicitud no autorizada');}
- if($r['tipo_certificacion']==='Hoja mecanizada'){header('Location: hoja_mecanizada.php?id='.$id);exit;}
+ if(cert_es_hoja_mecanizada($r['tipo_certificacion'])){header('Location: hoja_mecanizada.php?id='.$id);exit;}
  $modeQuery=$conn->prepare('SELECT contenido FROM cert_borradores WHERE solicitud_id=?');
  $modeQuery->bind_param('i',$id);$modeQuery->execute();$modeRow=$modeQuery->get_result()->fetch_assoc();$modeQuery->close();
  $manualSaved=cert_editor_extract($modeRow['contenido']??null);
