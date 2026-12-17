@@ -12,5 +12,5 @@ function cert_prestaciones_seed(array $p): array {
         ['Mediante la presente, certificamos que el último día pagado a '.$subject.' '.$value('nombre').', con cédula de identidad personal No. '.$value('cedula').' y Seguro Social No. '.$value('seguro_soc').', fue el {{fecha_pago_final}}.','J'],
         ['Observación: {{observacion_descuento}}','J']
     ];
-    return ['initials'=>'','paragraphs'=>array_map(static fn($r)=>['text'=>$r[0],'align'=>$r[1],'style'=>'','size'=>11],$texts)];
+    return ['initials'=>'','paragraphs'=>array_map(static fn($r)=>['text'=>$r[0],'align'=>$r[1],'style'=>'','size'=>11],$texts),'patronal'=>'{{patronal}}'];
 }
