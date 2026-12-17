@@ -14,7 +14,7 @@ try{
     cert_presencial_install($conn);
     $actor=cert_actor($conn);$eid=(int)($actor['employee_id']??0);$uid=(int)($_SESSION['usuario_id']??0);
     $load=function(bool $lock=false)use($conn,$id){
-        $s=$conn->prepare("SELECT s.usuario_id,s.estado,s.tipo_certificacion,u.nombre,f.etapa,f.revisor_id,f.firmante_id,d.version,d.firmante_id AS firmado_por,d.pdf,d.sha256,d.identidad_json,d.fecha FROM solicitudes_certificaciones s JOIN usuarios u ON u.id=s.usuario_id JOIN cert_flujo f ON f.solicitud_id=s.id JOIN cert_documentos_firmados d ON d.solicitud_id=s.id WHERE s.id=?".($lock?' FOR UPDATE':''));
+        $s=$conn->prepare("SELECT s.usuario_id,s.estado,s.tipo_certificacion,u.nombre,f.etapa,f.analista_id,f.revisor_id,f.firmante_id,d.version,d.firmante_id AS firmado_por,d.pdf,d.sha256,d.identidad_json,d.fecha FROM solicitudes_certificaciones s JOIN usuarios u ON u.id=s.usuario_id JOIN cert_flujo f ON f.solicitud_id=s.id JOIN cert_documentos_firmados d ON d.solicitud_id=s.id WHERE s.id=?".($lock?' FOR UPDATE':''));
         $s->bind_param('i',$id);$s->execute();$r=$s->get_result()->fetch_assoc();$s->close();return $r;
     };
     $r=$load();
@@ -22,7 +22,16 @@ try{
     if($presencial)$r['nombre']=$presencial['beneficiario_nombre'];
     if(!$r||!in_array($r['etapa'],['firmada','despachada'],true)||($r['etapa']==='firmada'&&$r['estado']!=='pendiente')||(int)$r['firmado_por']!==(int)$r['firmante_id']){http_response_code(404);exit('Certificación firmada no disponible');}
     $canDispatch=$r['etapa']==='firmada'&&cert_actor_has($actor,'revisor')&&$eid===(int)$r['revisor_id'];
-    $allowed=$canDispatch||cert_actor_has($actor,'supervisor')||(cert_actor_has($actor,'revisor')&&$eid===(int)$r['revisor_id'])||(cert_actor_has($actor,'firmante')&&$eid===(int)$r['firmante_id'])||($r['etapa']==='despachada'&&$uid===(int)$r['usuario_id']&&(!$presencial||cert_presencial_allowed($conn)));
+    // Internal follow-up: same participant scope as Mis trámites, not public release.
+    $canFollow=false;
+    if($actor&&$eid>0&&cert_directory_role_eligible($eid)&&(cert_presencial_allowed($conn)||array_intersect($actor['roles'],['recepcion','analista','revisor','firmante','supervisor','administrador']))){
+        $canFollow=($presencial&&(int)$presencial['registrado_por']===$eid)||(int)$r['analista_id']===$eid||(int)$r['revisor_id']===$eid||(int)$r['firmante_id']===$eid;
+        if(!$canFollow){
+            $q=$conn->prepare('SELECT 1 FROM cert_flujo_auditoria WHERE solicitud_id=? AND actor_id=? LIMIT 1');
+            $q->bind_param('ii',$id,$eid);$q->execute();$canFollow=(bool)$q->get_result()->fetch_row();$q->close();
+        }
+    }
+    $allowed=$canFollow||$canDispatch||cert_actor_has($actor,'supervisor')||(cert_actor_has($actor,'revisor')&&$eid===(int)$r['revisor_id'])||(cert_actor_has($actor,'firmante')&&$eid===(int)$r['firmante_id'])||($r['etapa']==='despachada'&&$uid===(int)$r['usuario_id']&&(!$presencial||cert_presencial_allowed($conn)));
     if(!$allowed){http_response_code(403);exit('Acceso denegado');}
     if(!hash_equals($r['sha256'],hash('sha256',$r['pdf']))){http_response_code(409);exit('Integridad del documento no verificada. No se permite el despacho.');}
     if(isset($_GET['pdf'])){
@@ -67,7 +76,7 @@ try{
         $st->bind_param('i',$id);$st->execute();$entregas=$st->get_result()->fetch_all(MYSQLI_ASSOC);$st->close();
     }
     $identity=json_decode($r['identidad_json'],true)?:[];
-    $back=$canDispatch||$canDeliver?'revisor':(cert_actor_has($actor,'supervisor')?'supervisor':($uid===(int)$r['usuario_id']?'mis':(cert_actor_has($actor,'revisor')?'revisor':'firmante')));
+    $back=$canDispatch||$canDeliver?'revisor':($canFollow?'presencial':(cert_actor_has($actor,'supervisor')?'supervisor':($uid===(int)$r['usuario_id']?'mis':(cert_actor_has($actor,'revisor')?'revisor':'firmante'))));
 }catch(Throwable $e){error_log('Certificaciones documento firmado: '.get_class($e));http_response_code(503);exit('Documento firmado no disponible');}
 include __DIR__.'/../../../header.php';
 ?>
