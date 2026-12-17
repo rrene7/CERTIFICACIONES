@@ -43,6 +43,7 @@ try {
  $canReview=$r&&$r['estado']==='pendiente'&&$r['etapa']==='revision'&&cert_actor_has($actor,'revisor')&&(int)$r['revisor_id']===$eid;
  $canSign=$r&&$r['estado']==='pendiente'&&$r['etapa']==='firma'&&cert_actor_has($actor,'firmante')&&(int)$r['firmante_id']===$eid;
  if(!$canEdit&&!$canReview&&!$canSign){http_response_code(403);exit('Solicitud no autorizada');}
+ if($r['tipo_certificacion']==='Hoja mecanizada'){header('Location: hoja_mecanizada.php?id='.$id);exit;}
  $modeQuery=$conn->prepare('SELECT contenido FROM cert_borradores WHERE solicitud_id=?');
  $modeQuery->bind_param('i',$id);$modeQuery->execute();$modeRow=$modeQuery->get_result()->fetch_assoc();$modeQuery->close();
  $manualSaved=cert_editor_extract($modeRow['contenido']??null);
