@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/rrhh_desglose_salarial.php';
 require_once __DIR__.'/editor_narrativo.php';
+require_once __DIR__.'/rrhh_evaluacion.php';
 
 /* Elementos gráficos originales extraídos del DOCX institucional.
  * Instalar únicamente marca_agua.png y pie.png; nunca el QR del ejemplo.
@@ -59,6 +60,9 @@ function cert_master_pdf(array $r,string $body,?array $signer=null,?string $sign
         if($line==='')continue;
         if($editor!==null&&str_starts_with($line,'[[EDITOR:')){cert_editor_pdf_content($p,$editor);continue;}
         if($editor!==null&&mb_strtolower($line,'UTF-8')==='atentamente,'&&$p->GetY()>175)$p->AddPage();
+        if(cert_eval_type($r['tipo_certificacion'])&&str_starts_with($line,'[[EVALUACION:')){
+            $data=cert_eval_extract($line);if(!$data)throw new DomainException('Tabla de evaluación inválida.');cert_eval_pdf_table($p,$data['rows']);continue;
+        }
         if($r['tipo_certificacion']==='Desglose salarial'&&str_starts_with($line,'[[PLANILLA:')){
             $data=cert_payroll_extract($line);
             if(!$data)throw new DomainException('Detalle salarial inválido.');
@@ -85,9 +89,10 @@ function cert_master_pdf(array $r,string $body,?array $signer=null,?string $sign
             $p->Ln(3);continue;
         }
         $center=in_array(mb_strtoupper($line,'UTF-8'),['A QUIEN CONCIERNE:','CERTIFICA:'],true);
-        $p->SetFont('Arial',$center?'B':'',11);
-        $p->MultiCell(0,5.4,cert_master_text($line),0,$center?'C':'J');
-        $p->Ln(3);
+        $evaluation=cert_eval_type($r['tipo_certificacion']);
+        $p->SetFont('Arial',$center?'B':'',$evaluation?10:11);
+        $p->MultiCell(0,$evaluation?4.5:5.4,cert_master_text($line),0,$center?'C':'J');
+        $p->Ln($evaluation?2:3);
     }
     if($r['tipo_certificacion']==='Prestaciones CSS'&&$editor!==null){
         $p->SetFont('Arial','',8);$p->MultiCell(0,4,cert_master_text('MINSEG No. PATRONAL '.($editor['patronal']??'{{patronal}}')),0,'L');
