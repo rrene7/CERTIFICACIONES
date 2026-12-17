@@ -579,8 +579,8 @@ include __DIR__.'/../../../header.php';
 <div class="text-end mt-3 mb-4 small"><div>Panamá, <?=el_e(cert_drp_date_text($today))?></div><div id="editor-sheet-reference"></div><?php if($prestaciones):?><span id="editor-patronal-value" hidden data-value="<?=el_e($manualData['patronal']??'{{patronal}}')?>"></span><?php endif;?><?php if($drp):?><div>Control <?=el_e($drpMeta['numero_control'])?></div><?php endif;?></div>
 <div id="editor-paragraphs" style="min-height:160px"></div>
 <div style="margin-top:26px;font-size:14px">Atentamente,</div>
-<div class="<?=$drp?'text-start':'text-center'?> text-muted" style="margin:54px 0 20px;font-size:13px">Firmante institucional pendiente de asignación.</div>
-<div id="editor-sheet-initials" style="font-size:11px"></div>
+<div class="<?=$drp||$prestaciones?'text-start':'text-center'?> text-muted" style="margin:54px 0 20px;font-size:13px">Firmante institucional pendiente de asignación.</div>
+<div id="editor-sheet-initials" style="font-size:11px"></div><?php if($prestaciones):?><div id="editor-sheet-patronal" style="font-size:11px"></div><?php endif;?>
 <div style="flex:1;min-height:40px"></div>
 <img src="assets/plantilla/pie.png" alt="Pie institucional" style="width:100%;height:auto">
 </div>
@@ -690,6 +690,7 @@ include __DIR__.'/../../../header.php';
      <?php if($prestaciones):?>data.patronal=document.getElementById('editor-patronal-value').dataset.value;<?php endif;?>
      input.value=JSON.stringify(data);
      document.getElementById('editor-sheet-initials').textContent=initials.value.trim();
+     <?php if($prestaciones):?>document.getElementById('editor-sheet-patronal').textContent='MINSEG No. PATRONAL '+data.patronal;<?php endif;?>
      document.getElementById('editor-sheet-reference').textContent=form.elements.referencia.value.trim().toUpperCase()||'Número de nota pendiente';
    }
    function record(){if(history[cursor]===input.value)return;history=history.slice(0,cursor+1);history.push(input.value);if(history.length>100)history.shift();cursor=history.length-1;}
@@ -798,14 +799,29 @@ include __DIR__.'/../../../header.php';
    pre('aplicar').onclick=()=>{
      const msg=pre('aviso'),ultimo=pre('ultimo').value,mode=pre('descuento').value,desde=pre('desde').value,hasta=pre('hasta').value,patronal=pre('patronal').value.trim();
      if(!pre('confirmar').checked){msg.textContent='Confirme el respaldo de Planillas.';return;}
-     if(!ultimo||!pre('ultimo').checkValidity()||!mode||!patronal||/[{}\[\]\x00-\x1f]/.test(patronal)){msg.textContent='Complete la fecha, condición de descuentos y número patronal.';return;}
+     if(!ultimo||!pre('ultimo').checkValidity()){msg.textContent='Seleccione un último día pagado válido.';pre('ultimo').focus();return;}
+     if(!mode){msg.textContent='Indique Sí o No en días pagados de más.';pre('descuento').focus();return;}
+     if(!patronal||/[{}\[\]\x00-\x1f]/.test(patronal)){msg.textContent='Ingrese el número patronal verificado.';pre('patronal').focus();return;}
      if(mode==='si'&&(!desde||!hasta||!pre('desde').checkValidity()||!pre('hasta').checkValidity()||desde>hasta)){msg.textContent='Revise el intervalo de días pagados de más.';return;}
      const fmt=v=>{const [y,m,d]=v.split('-').map(Number);return d+' de '+['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'][m-1]+' de '+y;};
-     const replacements=[['{{fecha_pago_final}}',fmt(ultimo)],['{{observacion_descuento}}',mode==='si'?'Los días pagados de más del '+fmt(desde)+' al '+fmt(hasta)+' serán descontados a su reintegro.':'Según el respaldo verificado de Planillas, no se registran días pagados de más para descuento al reintegro.'],['{{patronal}}',patronal]];
-     let count=0;
-     for(const el of root.children){const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=walker.nextNode()){let t=n.nodeValue;for(const [a,b] of replacements)if(t.includes(a)){t=t.split(a).join(b);count++;}n.nodeValue=t;}}
+     const observation=mode==='si'?'Los días pagados de más del '+fmt(desde)+' al '+fmt(hasta)+' serán descontados a su reintegro.':'Según el respaldo verificado de Planillas, no se registran días pagados de más para descuento al reintegro.';
+     const blocks=[...root.children];
+     const payments=blocks.filter(el=>/último día pagado/iu.test(el.textContent));
+     const observations=blocks.filter(el=>/^\s*Observación\s*:/iu.test(el.textContent));
+     if(payments.length!==1||observations.length>1){msg.textContent='No se pudo identificar de forma única el párrafo de pago u observación. Conserve la redacción base o edite la hoja.';return;}
+     const payment=payments[0],old=normalizeRuns(payment).map(r=>r.text).join('');
+     const datePattern=/(\bfue el\s+)(?:\{\{fecha_pago_final\}\}|[^.\n]+)(?=\.|$)/iu;
+     if(!datePattern.test(old)){msg.textContent='No se encontró la frase «fue el» en el párrafo de pago. Revise la redacción.';return;}
+     const next=old.replace(datePattern,(_,prefix)=>prefix+fmt(ultimo)).replace(/\bpagado a el señor\b/iu,'pagado al señor');
+     const obs=observations[0];
+     if((old!==next||!obs||obs.textContent.trim()!=='Observación: '+observation)&&!confirm('Se actualizarán la fecha de pago y la observación de descuentos con los datos del panel. ¿Continuar?'))return;
+     // Keep paragraph attributes; replace only the two identified paragraphs, not the rest of the sheet.
+     if(old!==next){payment.textContent=next;delete payment.dataset.rich;appearance(payment);}
+     if(obs){obs.textContent='Observación: '+observation;delete obs.dataset.rich;appearance(obs);}
+     else add({text:'Observación: '+observation,align:'J',style:'',size:11},payment);
      document.getElementById('editor-patronal-value').dataset.value=patronal;
-     changed();checked.checked=false;sync();msg.textContent=count?'Datos aplicados. Revise y guarde el borrador.':'No quedan marcadores coincidentes. Si necesita corregir datos aplicados, edite la hoja.';
+     changed();checked.checked=false;sync();msg.textContent='Datos aplicados. Verifique la hoja, marque la validación general y guarde el borrador.';
+
    };
    <?php endif;?>
    collectManual();record();
