@@ -63,6 +63,13 @@ try{
             if(!is_string($bytes)||!str_starts_with($bytes,'%PDF-')||!str_contains(substr($bytes,-2048),'%%EOF')||(new finfo(FILEINFO_MIME_TYPE))->buffer($bytes)!=='application/pdf')throw new DomainException('El archivo no es un PDF válido.');
          }elseif($action==='guardar_pdf'||!$d){throw new DomainException('Adjunte el PDF original de RRHH2029.');}
       }
+      // The PDF is stored intact as a MEDIUMBLOB. Reject an oversized packet before
+      // executing the insert, since MariaDB can close the connection in that case.
+      if($bytes!==null){
+          $limitRow=$conn->query('SELECT @@SESSION.max_allowed_packet AS session_limit, @@GLOBAL.max_allowed_packet AS global_limit')->fetch_assoc();
+          $packetLimit=min((int)$limitRow['session_limit'],(int)$limitRow['global_limit']);
+          if($packetLimit<strlen($bytes)+65536)throw new DomainException('El PDF ocupa '.number_format(strlen($bytes)/1048576,2).' MB y supera el límite de paquetes de MySQL ('.number_format($packetLimit/1048576,2).' MB, incluido margen de protocolo). Solicite configurar max_allowed_packet en 32M y vuelva a cargar el PDF. No se cambió la etapa de la solicitud.');
+      }
       $conn->begin_transaction();
       try{
         $fresh=$load(true);$current=$read(true);$a=cert_actor($conn);
@@ -95,9 +102,14 @@ try{
            $medio=$fresh['medio'];$s=$conn->prepare('INSERT INTO cert_entregas_presenciales(solicitud_id,actor_id,medio,observacion) VALUES (?,?,?,?)');$s->bind_param('iiss',$id,$eid,$medio,$note);$s->execute();$s->close();
         }
         $event='hoja_'.$action;$s=$conn->prepare('INSERT INTO cert_flujo_auditoria(solicitud_id,actor_id,accion,anterior,nuevo,destino_id,observacion) VALUES (?,?,?,?,?,?,?)');$s->bind_param('iisssis',$id,$eid,$event,$before,$after,$dest,$note);$s->execute();$s->close();$conn->commit();
-      }catch(Throwable $ex){$conn->rollback();throw $ex;}
+      }catch(Throwable $ex){try{$conn->rollback();}catch(Throwable $rollbackError){error_log('Hoja mecanizada: rollback no disponible, código '.(string)$rollbackError->getCode());}throw $ex;}
       header('Location: '.(in_array($action,['entregar','guardar_pdf'],true)?'hoja_mecanizada.php?id='.$id.'&ok=1':'panel.php?tab='.($action==='enviar'?'analista':'revisor').'&ok=1'));exit;
-    }catch(DomainException $ex){$error=$ex->getMessage();}catch(Throwable $ex){error_log('Hoja mecanizada operación: '.get_class($ex).' código '.(string)$ex->getCode());$error='No se pudo guardar o procesar el PDF. Verifique el tamaño permitido y la conexión de datos.';if(in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true))$error.=' Código: '.(string)$ex->getCode();}
+    }catch(DomainException $ex){$error=$ex->getMessage();}catch(Throwable $ex){error_log('Hoja mecanizada operación: '.get_class($ex).' código '.(string)$ex->getCode());
+       if($ex instanceof mysqli_sql_exception&&in_array((int)$ex->getCode(),[1153,2006,2013],true)){
+          http_response_code(503);
+          exit('Se interrumpió la conexión MySQL al procesar el PDF. Código: '.(int)$ex->getCode().'. Verifique max_allowed_packet (recomendado 32M para archivos de hasta 8 MB) y el estado del servicio. Abra de nuevo la solicitud y confirme su etapa antes de reintentar.');
+       }
+       $error='No se pudo guardar o procesar el PDF. Verifique el tamaño permitido y la conexión de datos.';if(in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true))$error.=' Código: '.(string)$ex->getCode();}
  }
  $reviewers=$canEdit?cert_directory_role($conn,'revisor'):[];
  $back=$canEdit?'analista':($canReview||$canDeliver?'revisor':($owner?'mis':($canFollow?'presencial':'supervisor')));
