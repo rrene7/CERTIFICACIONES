@@ -226,13 +226,14 @@ try {
     }
     if($cutoff!=='')$initial=str_replace(' en la institución.',' en la institución, según cálculo de RRHH al '.substr($cutoff,8,2).'/'.substr($cutoff,5,2).'/'.substr($cutoff,0,4).'.',$initial);
  }
- $build=function(array $post,bool $previewOnly=false,bool $fromAutomatic=false)use($structured,$initial,$today,$siacap,$payroll,$persona,$manual,$drp,$drpMeta): string {
+ $build=function(array $post,bool $previewOnly=false,bool $fromAutomatic=false)use($structured,$initial,$today,$siacap,$payroll,$persona,$manual,$drp,$drpMeta,$prestaciones): string {
     $ref=strtoupper(trim((string)($post['referencia']??'')));
     if($ref!==''&&(!preg_match('~^[A-Z0-9]{1,20}/[A-Z0-9]{1,20}-[0-9]{1,10}/[0-9]{4}$~D',$ref)||substr($ref,-4)!==substr($today,0,4)))throw new DomainException('Referencia inválida. Use DIRECCION/DEP-006/AÑO actual.');
     $prefix=$ref!==''?'[[REF:'.$ref."]]\n\n":'';
     if($manual&&!$fromAutomatic){
         $raw=(string)($post['contenido']??'');
         if($drp){$data=cert_editor_clean($raw,$previewOnly);$data['control']=$drpMeta['numero_control'];$raw=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);}
+        if($prestaciones){$data=cert_editor_clean($raw,$previewOnly);$data['patronal']=$data['patronal']??'{{patronal}}';$raw=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);}
         return $prefix.cert_editor_body($raw,$previewOnly);
     }
     if($payroll){
@@ -513,7 +514,7 @@ include __DIR__.'/../../../header.php';
 <label class="small" for="pre-ultimo">Último día pagado</label><input id="pre-ultimo" type="date" max="<?=el_e($today)?>" class="form-control form-control-sm mb-2">
 <label class="small" for="pre-descuento">¿Existen días pagados de más?</label><select id="pre-descuento" class="form-select form-select-sm mb-2"><option value="">Seleccione según respaldo</option><option value="si">Sí</option><option value="no">No</option></select>
 <div id="pre-periodo" hidden><label class="small" for="pre-desde">Desde</label><input id="pre-desde" type="date" class="form-control form-control-sm mb-2"><label class="small" for="pre-hasta">Hasta</label><input id="pre-hasta" type="date" class="form-control form-control-sm mb-2"></div>
-<label class="small" for="pre-patronal">Número patronal verificado</label><input id="pre-patronal" class="form-control form-control-sm mb-2" maxlength="80" placeholder="Según registro institucional">
+<label class="small" for="pre-patronal">Número patronal verificado</label><input id="pre-patronal" class="form-control form-control-sm mb-2" maxlength="80" value="<?=el_e(($manualData['patronal']??'{{patronal}}')==='{{patronal}}'?'':$manualData['patronal'])?>" placeholder="Según registro institucional">
 <label class="form-check small mb-2"><input id="pre-confirmar" type="checkbox" class="form-check-input"> Verifiqué los pagos, descuentos y número patronal con el respaldo institucional.</label>
 <button id="pre-aplicar" type="button" class="btn btn-sm btn-outline-primary w-100">Aplicar al documento</button><div id="pre-aviso" class="small text-muted mt-2" role="status"></div></details>
 <?php endif;?>
@@ -575,7 +576,7 @@ include __DIR__.'/../../../header.php';
 </div>
 <div class="cert-sheet">
 <div class="cert-sheet-title" style="font-size:20px;border-bottom:6px solid black;padding-bottom:4px">Dirección Nacional de Recursos Humanos</div>
-<div class="text-end mt-3 mb-4 small"><div>Panamá, <?=el_e(cert_drp_date_text($today))?></div><div id="editor-sheet-reference"></div><?php if($drp):?><div>Control <?=el_e($drpMeta['numero_control'])?></div><?php endif;?></div>
+<div class="text-end mt-3 mb-4 small"><div>Panamá, <?=el_e(cert_drp_date_text($today))?></div><div id="editor-sheet-reference"></div><?php if($prestaciones):?><span id="editor-patronal-value" hidden data-value="<?=el_e($manualData['patronal']??'{{patronal}}')?>"></span><?php endif;?><?php if($drp):?><div>Control <?=el_e($drpMeta['numero_control'])?></div><?php endif;?></div>
 <div id="editor-paragraphs" style="min-height:160px"></div>
 <div style="margin-top:26px;font-size:14px">Atentamente,</div>
 <div class="<?=$drp?'text-start':'text-center'?> text-muted" style="margin:54px 0 20px;font-size:13px">Firmante institucional pendiente de asignación.</div>
@@ -686,6 +687,7 @@ include __DIR__.'/../../../header.php';
      });
      const data={initials:initials.value.trim(),paragraphs};
      <?php if($drp):?>data.control=<?=json_encode($drpMeta['numero_control'],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;<?php endif;?>
+     <?php if($prestaciones):?>data.patronal=document.getElementById('editor-patronal-value').dataset.value;<?php endif;?>
      input.value=JSON.stringify(data);
      document.getElementById('editor-sheet-initials').textContent=initials.value.trim();
      document.getElementById('editor-sheet-reference').textContent=form.elements.referencia.value.trim().toUpperCase()||'Número de nota pendiente';
@@ -718,7 +720,7 @@ include __DIR__.'/../../../header.php';
      el.addEventListener('drop',e=>e.preventDefault());
      appearance(el);return el;
    }
-   function restore(dir){const n=cursor+dir;if(n<0||n>=history.length)return;cursor=n;const data=JSON.parse(history[n]);root.replaceChildren();initials.value=data.initials;data.paragraphs.forEach(r=>add(r));if(!root.children.length)add();activate(root.firstElementChild);selectionRange=null;collectManual();input.dispatchEvent(new Event('input'));}
+   function restore(dir){const n=cursor+dir;if(n<0||n>=history.length)return;cursor=n;const data=JSON.parse(history[n]);root.replaceChildren();initials.value=data.initials;<?php if($prestaciones):?>document.getElementById('editor-patronal-value').dataset.value=data.patronal??'{{patronal}}';<?php endif;?>data.paragraphs.forEach(r=>add(r));if(!root.children.length)add();activate(root.firstElementChild);selectionRange=null;collectManual();input.dispatchEvent(new Event('input'));}
    document.addEventListener('selectionchange',()=>{const sel=window.getSelection();if(sel.rangeCount&&active&&active.contains(sel.anchorNode)&&active.contains(sel.focusNode))selectionRange=sel.getRangeAt(0).cloneRange();});
    function update(k,v){if(!active)return;active.dataset[k]=String(v);appearance(active);changed();}
    align.onchange=()=>update('align',align.value);size.onchange=()=>update('size',size.value);font.onchange=()=>update('font',font.value);spacing.onchange=()=>update('spacing',spacing.value);after.onchange=()=>update('after',after.value);
@@ -802,6 +804,7 @@ include __DIR__.'/../../../header.php';
      const replacements=[['{{fecha_pago_final}}',fmt(ultimo)],['{{observacion_descuento}}',mode==='si'?'Los días pagados de más del '+fmt(desde)+' al '+fmt(hasta)+' serán descontados a su reintegro.':'Según el respaldo verificado de Planillas, no se registran días pagados de más para descuento al reintegro.'],['{{patronal}}',patronal]];
      let count=0;
      for(const el of root.children){const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=walker.nextNode()){let t=n.nodeValue;for(const [a,b] of replacements)if(t.includes(a)){t=t.split(a).join(b);count++;}n.nodeValue=t;}}
+     document.getElementById('editor-patronal-value').dataset.value=patronal;
      changed();checked.checked=false;sync();msg.textContent=count?'Datos aplicados. Revise y guarde el borrador.':'No quedan marcadores coincidentes. Si necesita corregir datos aplicados, edite la hoja.';
    };
    <?php endif;?>
