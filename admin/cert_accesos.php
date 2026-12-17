@@ -35,7 +35,9 @@ try {
                     }
                     if($previous&&(int)$previous['usuario_id']!==$targetUid)throw new DomainException('La autorización anterior no coincide con la identidad vinculada.');
                     $qg=$conn->prepare('INSERT IGNORE INTO cert_admin_institucional(employee_id,usuario_id) VALUES (?,?)');$qg->bind_param('ii',$id,$targetUid);$qg->execute();$qg->close();
-                    if(cert_sso_role($conn,$id,$targetUid)!=='admin')throw new DomainException('No se pudo verificar la autorización general.');
+                    // Do not call an installer/DDL within this transaction.
+                    $qg=$conn->prepare("SELECT 1 FROM cert_admin_institucional a JOIN cert_identidades i ON i.employee_id=a.employee_id AND i.usuario_id=a.usuario_id JOIN usuarios u ON u.id=i.usuario_id JOIN roles r ON r.id=u.rol_id WHERE a.employee_id=? AND a.usuario_id=? AND u.activo=1 AND r.nombre='admin'");
+                    $qg->bind_param('ii',$id,$targetUid);$qg->execute();$verified=(bool)$qg->get_result()->fetch_assoc();$qg->close();if(!$verified)throw new DomainException('No se pudo verificar la autorización general.');
                 }else{
                     if(!$previous||(int)$previous['usuario_id']!==$targetUid)throw new DomainException('No hay una autorización general coincidente.');
                     $qg=$conn->prepare('DELETE FROM cert_admin_institucional WHERE employee_id=? AND usuario_id=?');$qg->bind_param('ii',$id,$targetUid);$qg->execute();$qg->close();
