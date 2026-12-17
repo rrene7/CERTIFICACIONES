@@ -4,6 +4,8 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/includes/security.php';
 require_once __DIR__ . '/includes/config.php';
 require_once __DIR__ . '/includes/ldap.php';
+require_once __DIR__.'/recursos_humanos/modulos/certificaciones/accesos.php';
+header('Cache-Control: private, no-store');
 
 // Asegurar columnas opcionales en usuarios
 function ensure_user_columns($conn) {
@@ -46,6 +48,8 @@ $stmt->bind_param('i', $uid);
 $stmt->execute();
 $user = $stmt->get_result()->fetch_assoc();
 $stmt->close();
+$actor=cert_actor($conn);
+$institutional=in_array($_SESSION['cert_auth_source']??'',['institutional_token','rrhh2029'],true)||!empty($actor['employee_id']);
 
 function flash($t,$m){ $_SESSION['flash']=['t'=>$t,'m'=>$m]; }
 function show_flash(){ if(!empty($_SESSION['flash'])){ $f=$_SESSION['flash']; unset($_SESSION['flash']); $cls=$f['t']==='ok'?'success':'danger'; echo '<div class="alert alert-'.$cls.'">'.htmlspecialchars($f['m']).'</div>'; } }
@@ -90,6 +94,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     }
 
     if ($accion === 'subir_avatar') {
+        if($institutional){flash('err','La fotografía institucional se administra en RRHH2029.');header('Location: perfil.php');exit;}
         if (!isset($_FILES['avatar']) || $_FILES['avatar']['error'] !== UPLOAD_ERR_OK) { flash('err','Archivo no válido'); header('Location: perfil.php'); exit; }
         if ($_FILES['avatar']['size'] > 2 * 1024 * 1024) { flash('err','Máximo 2MB'); header('Location: perfil.php'); exit; }
         $finfo = pathinfo($_FILES['avatar']['name']); $ext = strtolower($finfo['extension'] ?? '');
@@ -145,13 +150,19 @@ include __DIR__ . '/header.php';
         </div>
         <div class="col-md-4">
           <div class="text-center">
-            <img src="<?= !empty($user['avatar_path']) ? '/rendicion_cuentas/'.htmlspecialchars($user['avatar_path']) : 'https://via.placeholder.com/120x120?text=Avatar' ?>" alt="Avatar" class="rounded-circle mb-2" style="width:120px;height:120px;object-fit:cover;">
+            <?php if($institutional):?>
+            <img src="foto_perfil_rrhh.php" alt="Fotografía institucional" class="rounded-circle border mb-2" style="width:120px;height:120px;object-fit:cover;">
+            <p class="small text-muted mb-0">Fotografía oficial de RRHH2029</p>
+            <small class="text-muted">Se actualiza desde Recursos Humanos.</small>
+            <?php else:?>
+            <img src="<?= !empty($user['avatar_path']) ? '/rendicion_cuentas/'.htmlspecialchars($user['avatar_path'],ENT_QUOTES,'UTF-8') : 'assets/img/profile_placeholder.svg' ?>" alt="Avatar" class="rounded-circle mb-2" style="width:120px;height:120px;object-fit:cover;">
             <form method="post" enctype="multipart/form-data">
               <?= csrf_input(); ?>
               <input type="hidden" name="accion" value="subir_avatar">
               <input type="file" name="avatar" accept="image/png,image/jpeg" class="form-control form-control-sm mb-2" required>
               <button class="btn btn-outline-secondary btn-sm">Actualizar foto</button>
             </form>
+            <?php endif;?>
           </div>
         </div>
       </div>
