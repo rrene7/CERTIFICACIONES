@@ -396,7 +396,9 @@ try {
  $manualData=$manualSaved??($drp&&$persona?cert_drp_seed($persona,$drpMeta):null)??($ficha&&$persona?cert_ficha_seed($persona):null)??($prestaciones&&$persona?cert_prestaciones_seed($persona):null)??['initials'=>'','paragraphs'=>[['text'=>'','align'=>'J','style'=>'','size'=>11]]];
  if($manual&&$error){try{$manualData=cert_editor_clean((string)($_POST['contenido']??''),true);}catch(DomainException $ex){}}
  $evalSaved=$evaluation?cert_eval_extract($draft['contenido']??null):null;
- $evalData=$evalSaved??['destino'=>$persona['dependencia']??'','respaldo'=>'','iniciales'=>'','rows'=>[]];
+ $evalDefaultRows=$persona['evaluacion_fuente']['rows']??[];
+ usort($evalDefaultRows,static fn($a,$b)=>(int)$a[0]<=>(int)$b[0]);
+ $evalData=$evalSaved??['destino'=>$persona['dependencia']??'','respaldo'=>'','iniciales'=>'','rows'=>array_slice($evalDefaultRows,-5)];
  if($evaluation&&$error){$tmp=json_decode((string)($_POST['contenido']??''),true);if(is_array($tmp))$evalData=$tmp;}
  $payrollSaved=$payroll?cert_payroll_extract($draft['contenido']??null):null;
  $payrollData=$payrollSaved??[];
@@ -856,17 +858,18 @@ include __DIR__.'/../../../header.php';
  }
  if(evaluation){
    const tbody=document.getElementById('eval-rows'),fields=[...form.querySelectorAll('[data-eval-field]')];
+   const unresolved=new Set(<?=json_encode($persona['evaluacion_fuente']['unresolved']??[],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>.map(String));
    const known=new Map(<?=json_encode($persona['evaluacion_fuente']['rows']??[],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>.map(r=>[r[0],r]));
    function collect(){
       const o={};for(const k of ['destino','respaldo','iniciales'])o[k]=fields.find(f=>f.dataset.evalField===k).value.trim();
-      o.rows=[...tbody.rows].map(tr=>[...tr.querySelectorAll('input')].map((el,i)=>{const v=el.value.trim();return i&&/^(?:0|[1-9]\d{0,2})(?:\.\d{1,4})?$/.test(v)?String(Number(v)):v;}));
+      o.rows=[...tbody.rows].map(tr=>[...tr.querySelectorAll('input,select')].map((el,i)=>{const v=el.value.trim();return i&&/^(?:0|[1-9]\d{0,2})(?:\.\d{1,4})?$/.test(v)?String(Number(v)):v;}));
       input.value=JSON.stringify(o);
    }
    function changed(){collect();checked.checked=false;input.dispatchEvent(new Event('input'));}
    function add(row=[]){
       if(tbody.rows.length>=5)return;
       const tr=tbody.insertRow(),els=[];
-      for(let i=0;i<4;i++){const el=document.createElement('input');el.className='form-control form-control-sm';el.style.minWidth='65px';el.inputMode=i?'decimal':'numeric';el.maxLength=i?8:4;el.value=row[i]??'';el.setAttribute('aria-label',['Año','Desempeño','Servicio','Conducta'][i]);tr.insertCell().append(el);els.push(el);el.addEventListener('input',changed);}
+      for(let i=0;i<4;i++){const el=document.createElement(i?'input':'select');el.className='form-control form-control-sm';el.style.minWidth=i?'65px':'105px';if(i){el.inputMode='decimal';el.maxLength=8;el.placeholder='Sin dato';}else{el.add(new Option('Año',''));for(let y=<?= (int)substr($today,0,4) ?>;y>=1900;y--){const k=String(y);el.add(new Option(k+(known.has(k)?'':unresolved.has(k)?' · incompleto':' · sin registro'),k));}}el.value=row[i]??'';el.setAttribute('aria-label',['Año','Desempeño','Servicio','Conducta'][i]);tr.insertCell().append(el);els.push(el);el.addEventListener('input',changed);}
       els[0].addEventListener('change',()=>{const found=known.get(els[0].value.trim());if(found){for(let i=1;i<4;i++)els[i].value=found[i];}else{for(let i=1;i<4;i++)els[i].value='';}changed();});
       const del=document.createElement('button');del.type='button';del.className='btn btn-sm btn-outline-danger';del.textContent='×';del.onclick=()=>{tr.remove();changed();};tr.insertCell().append(del);
    }
