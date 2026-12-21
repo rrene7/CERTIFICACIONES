@@ -660,7 +660,8 @@ include __DIR__.'/../../../header.php';
  const endpoint=new URL(location.pathname,location.origin);
  endpoint.searchParams.set('id',<?= (int)$id ?>);endpoint.searchParams.set('preview','1');
  let timer, controller, seq=0, url=null, ready=false, previewError='';
- const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(manual?manualSaved!==null&&input.value===JSON.stringify(manualSaved):structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim()===savedFields[1]):(evaluation?evalSaved!==null&&input.value===JSON.stringify(evalSaved):(payroll?payrollSaved!==null&&input.value===JSON.stringify(payrollSaved):input.value.trim()===saved)));
+ const sameEvaluation=()=>{try{const current=JSON.parse(input.value);const normalize=d=>JSON.stringify({destino:d.destino??'',respaldo:d.respaldo??'',iniciales:d.iniciales??'',rows:d.rows??[],introduccion:d.introduccion??'',cierre:d.cierre??''});return normalize(current)===normalize(evalSaved);}catch(e){return false;}};
+ const same=()=>form.elements.referencia.value.trim().toUpperCase()===savedReference&&(manual?manualSaved!==null&&input.value===JSON.stringify(manualSaved):structured?(form.elements.motivo.value.trim()===savedFields[0]&&form.elements.iniciales.value.trim()===savedFields[1]):(evaluation?evalSaved!==null&&sameEvaluation():(payroll?payrollSaved!==null&&input.value===JSON.stringify(payrollSaved):input.value.trim()===saved)));
  const sync=()=>{if(send){send.disabled=requirements();send.title=blockers().join(' ');}const hint=document.getElementById('cert-send-hint');if(hint)hint.textContent=blockers().join(' ');};
  function invalidate(){
    clearTimeout(timer);if(controller)controller.abort();seq++;ready=false;previewError='';sync();
