@@ -10,6 +10,7 @@ require_once __DIR__.'/rrhh_ficha_css.php';
 require_once __DIR__.'/rrhh_prestaciones_css.php';
 require_once __DIR__.'/solicitud_datos.php';
 require_once __DIR__.'/rrhh_calculo_vigente.php';
+require_once __DIR__.'/rrhh_vacaciones.php';
 require_once __DIR__.'/rrhh_mnj_ultimo.php';
 require_once __DIR__.'/rrhh_narrativa.php';
 require_once __DIR__.'/../../../includes/fpdf/fpdf.php';
@@ -210,6 +211,14 @@ try {
         elseif(in_array($sex,['f','femenino','mujer'],true))$persona['siacap_jubilado']='jubilada';
         else $persona['siacap_jubilado']='jubilado(a)';
     }else{unset($persona['fechas_baja'],$persona['fecha_inicio'],$persona['tiempo_laborado'],$persona['tipo_servicios']);}
+    $r['persona']=$persona;
+ }
+ if($persona&&$canEdit&&$r['tipo_certificacion']==='Vacaciones por jubilación enviadas'){
+    try{
+        $persona['vacaciones_campos']=cert_vacaciones_enviadas_fields(cert_rrhh_vacaciones($pdo,(int)$link['employee_id']));
+    }catch(Throwable $ex){
+        error_log('Certificaciones vacaciones: '.get_class($ex).' '.$ex->getMessage());
+    }
     $r['persona']=$persona;
  }
  $initial=$narrativa?cert_labor_narrative_text($persona??[],$persona['narrativa_laboral']??null):($ultimo?cert_mnj_ultimo_texto($persona??[],$persona['ultimo_nombramiento']??null):cert_formato_inicial($r['tipo_certificacion'],$persona));
