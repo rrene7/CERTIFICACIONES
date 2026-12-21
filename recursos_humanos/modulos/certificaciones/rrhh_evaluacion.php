@@ -58,9 +58,9 @@ function cert_eval_body(array $person,string $type,string $raw,bool $preview=fal
     return ($rank.' '.$name)."\n".($out['destino']?:'{{destino}}')."\nE. S. M.\n\n".($rank.' '.trim((string)($person['apellido']??$name))).":\n\nMe dirijo a usted con la finalidad de saludarle y comunicarle que, de acuerdo con ".$source.", las evaluaciones anuales de desempeño, servicio y conducta de los años ".($yr?:'{{años}}')." solicitados son las siguientes:\n\n[[EVALUACION:".$json."]]\n\n".($active?"Observación: La evaluación de conducta permanece sujeta a revisión en el sistema desde el 1 de enero hasta el 31 de diciembre de cada año.\n\n":'')."Según el artículo 30 del Decreto Ejecutivo N.º 16 de 31 de julio de 2025, la Dirección de Recursos Humanos gestiona y digitaliza anualmente las calificaciones de los aspirantes a ascenso, quienes deben verificar su registro en el sistema.\n\nAgradeciendo de antemano su gentil atención, se suscribe de usted.\n\nAtentamente,\n\nFirmante institucional pendiente de asignación.\n\nIniciales de control: ".($out['iniciales']?:'{{iniciales}}');
 }
 function cert_eval_pdf_table($p,array $rows): void {
-    $w=[35,53,53,54];$p->SetFont('Arial','B',10);$p->SetFillColor(235,239,245);
+    $w=[35,53,53,54];$p->SetFont('Arial','B',10);$p->SetFillColor(24,59,96);$p->SetTextColor(255,255,255);$p->SetDrawColor(160,174,190);
     foreach(['AÑO','DESEMPEÑO','SERVICIO','CONDUCTA'] as $i=>$h)$p->Cell($w[$i],6,cert_master_text($h),1,0,'C',true);
-    $p->Ln(6);$p->SetFont('Arial','',10);
-    foreach($rows as $row){foreach($row as $i=>$v)$p->Cell($w[$i],5.5,cert_master_text((string)$v),1,0,'C');$p->Ln(5.5);}
-    $p->Ln(2);
+    $p->Ln(6);$p->SetFont('Arial','',10);$p->SetTextColor(0,0,0);
+    foreach($rows as $n=>$row){$p->SetFillColor(240,244,248);foreach($row as $i=>$v)$p->Cell($w[$i],5.5,cert_master_text((string)$v),1,0,'C',$n%2===0);$p->Ln(5.5);}
+    $p->SetDrawColor(0,0,0);$p->Ln(2);
 }
