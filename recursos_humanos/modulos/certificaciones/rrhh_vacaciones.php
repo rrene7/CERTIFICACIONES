@@ -45,3 +45,39 @@ function cert_rrhh_vacaciones(PDO $pdo, int $employeeId): array {
         date_default_timezone_set($zone);
     }
 }
+
+/** Solo valores respaldados; las incógnitas permanecen en la plantilla. */
+function cert_vacaciones_enviadas_fields(array $source): array {
+    $out=[];
+    $p=$source['projection'];
+    $month=filter_var($source['rules']['month_equivalent_days']??null,FILTER_VALIDATE_INT);
+    if(!$month||$month<1)throw new RuntimeException('Equivalencia mensual no disponible.');
+    $ordinary=$source['usage']['ordinary']??null;
+    if(is_numeric($ordinary)&&(float)$ordinary>=0&&floor((float)$ordinary)==(float)$ordinary){
+        $out['meses_tomados']=intdiv((int)$ordinary,$month);
+        $out['dias_tomados']=(int)$ordinary%$month;
+    }
+    $date=static function($v): ?string {
+        if(!is_string($v)||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$v))return null;
+        [$y,$m,$d]=array_map('intval',explode('-',$v));
+        return checkdate($m,$d,$y)?sprintf('%02d/%02d/%04d',$d,$m,$y):null;
+    };
+    $rows=$source['retirement_actions'];
+    if(count($rows)===1){
+        $a=$rows[0];
+        $start=$a['start_date']?:$a['action_date'];
+        $days=$p['registered_retirement_leave_days']??null;
+        $ogd=trim((string)($a['ogd_number']??''));
+        if($date($start)&&$start<=$source['as_of']&&($p['registered_retirement_leave_start_date']??null)===$a['action_date']&&is_numeric($days)&&(int)$days>0&&$ogd!==''){
+            $out['fecha_enviado']=$date($start);
+            $out['dias_total']=(int)$days;
+            $out['meses_enviado']=intdiv((int)$days,$month);
+            $out['dias_enviados']=(int)$days%$month;
+            $out['ogd']=$ogd;
+        }
+    }
+    if(($p['retirement_regime_code']??null)==='POLICIAL_30_RECONOCIDOS'&&!empty($p['official_retirement_date_locked'])){
+        $out['fecha_treinta']=$date($p['estimated_retirement_date']??null);
+    }
+    return $out;
+}
