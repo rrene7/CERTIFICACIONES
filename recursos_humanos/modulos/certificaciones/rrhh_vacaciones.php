@@ -76,7 +76,7 @@ function cert_vacaciones_enviadas_fields(array $source): array {
             $out['ogd']=$ogd;
         }
     }
-    if(($p['retirement_regime_code']??null)==='POLICIAL_30_RECONOCIDOS'&&!empty($p['official_retirement_date_locked'])){
+    if(($p['retirement_regime_code']??null)==='POLICIAL_30_RECONOCIDOS'&&empty($p['blocked_reason'])){
         $out['fecha_treinta']=$date($p['estimated_retirement_date']??null);
     }
     return $out;
