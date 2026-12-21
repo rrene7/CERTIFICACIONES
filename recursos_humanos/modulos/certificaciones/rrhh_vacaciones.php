@@ -81,3 +81,31 @@ function cert_vacaciones_enviadas_fields(array $source): array {
     }
     return $out;
 }
+
+function cert_vacaciones_pendientes_fields(array $source): array {
+    $p=$source['projection'];
+    if(($p['retirement_regime_code']??null)!=='POLICIAL_30_RECONOCIDOS'||!empty($source['retirement_actions']))return [];
+    $out=cert_vacaciones_enviadas_fields($source);
+    $month=filter_var($source['rules']['month_equivalent_days']??null,FILTER_VALIDATE_INT);
+    if(!$month||$month<1)return [];
+    foreach(['vacation_days_available','vacation_days_future','vacation_days_projected_at_retirement'] as $key){
+        if(!isset($p[$key])||!is_numeric($p[$key])||$p[$key]<0||floor((float)$p[$key])!=(float)$p[$key])return $out;
+    }
+    $available=(int)$p['vacation_days_available'];
+    $future=(int)$p['vacation_days_future'];
+    $total=(int)$p['vacation_days_projected_at_retirement'];
+    if($available+$future!==$total)return $out;
+    $out['meses_pendientes']=intdiv($available,$month);
+    $out['dias_pendientes']=$available%$month;
+    $out['meses_generar']=intdiv($future,$month);
+    $out['dias_generar']=$future%$month;
+    $out['meses_total']=intdiv($total,$month);
+    $out['dias_total_pendientes']=$total%$month;
+    $out['dias_total']=$total;
+    $start=$p['estimated_leave_start_date']??null;
+    if(is_string($start)&&preg_match('/^\d{4}-\d{2}-\d{2}$/D',$start)){
+        [$y,$m,$d]=array_map('intval',explode('-',$start));
+        if(checkdate($m,$d,$y))$out['fecha_inicia_pend_jubi']=sprintf('%02d/%02d/%04d',$d,$m,$y);
+    }
+    return $out;
+}
