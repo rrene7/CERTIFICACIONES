@@ -258,6 +258,12 @@ try {
     if(!$structured){
         $content=trim((string)($post['contenido']??''));
         if(str_starts_with($content,'[[REF:')||str_contains($content,'[[EDITOR:'))throw new DomainException('Use el campo de referencia de correspondencia.');
+        if($r['tipo_certificacion']==='Vacaciones por jubilación enviadas'){
+            $initials=trim((string)($post['iniciales']??''));
+            if(mb_strlen($initials)>40||!preg_match('~^[\p{L}/ .-]*$~u',$initials))throw new DomainException('Revise las iniciales de control.');
+            $content=trim(preg_replace('/^Iniciales de control:.*$/m','',$content));
+            $content.="\n\nIniciales de control: ".($initials!==''?$initials:'{{iniciales}}');
+        }
         return $prefix.$content;
     }
     $reason=$siacap?'SIACAP':trim((string)($post['motivo']??''));
@@ -581,7 +587,8 @@ include __DIR__.'/../../../header.php';
 <button type="button" id="payroll-import" class="btn btn-sm btn-outline-secondary mb-2">Cargar filas</button>
 <label class="form-label small">Observaciones salariales</label><textarea data-payroll-field="observaciones" class="form-control form-control-sm" rows="3" maxlength="800"><?=el_e($payrollData['observaciones']??'')?></textarea>
 <small class="text-muted">Total salario, representación y planilla adicional se transcriben según el respaldo. Ingrese 0 cuando corresponda; no se rellenan montos ausentes.</small>
-<?php else:?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($error&&$canEdit?(string)($_POST['contenido']??''):($savedContent??$initial??''))?></textarea><?php endif;?>
+<?php else:?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($error&&$canEdit?(string)($_POST['contenido']??''):($r['tipo_certificacion']==='Vacaciones por jubilación enviadas'?trim(preg_replace('/^Iniciales de control:.*$/m','',$savedContent??$initial??'')):($savedContent??$initial??'')))?></textarea><?php endif;?>
+<?php if($canEdit&&!$manual&&$r['tipo_certificacion']==='Vacaciones por jubilación enviadas'):?><label class="form-label small mt-2">Iniciales de control</label><input name="iniciales" class="form-control form-control-sm mb-2" maxlength="40" value="<?=el_e($_POST['iniciales']??$iniciales)?>" placeholder="Iniciales autorizadas"><?php endif;?>
 <?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>" <?=$revisorPreferido===(int)$rev['employee_id']?'selected':''?>><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
 <?php if($canEdit):?><p id="cert-send-hint" class="small text-muted mt-2" role="status"></p><?php endif;?><div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$inactive&&!$medicionValida):?><small class="text-warning align-self-center">Pendiente de corroborar la baja y el tiempo de servicio.</small><?php endif;?><?php if($canEdit&&($draft||$prestaciones||$r['tipo_certificacion']==='Vacaciones por jubilación enviadas')):?><button id="cert-send" name="accion" value="<?=($prestaciones||$r['tipo_certificacion']==='Vacaciones por jubilación enviadas')?'guardar_enviar':'enviar'?>" class="btn btn-sm btn-primary" disabled><?=($prestaciones||$r['tipo_certificacion']==='Vacaciones por jubilación enviadas')?'Guardar y enviar a revisión':'Enviar a revisión'?></button><?php endif;?></div>
 </form><?php endif;?>
@@ -656,6 +663,7 @@ include __DIR__.'/../../../header.php';
    if(!reviewer.value)b.push('Seleccione el revisor.');
    if((manual||(saveAndSend&&!isPrestaciones))&&/\{\{|\}\}/.test(input.value))b.push('Complete las variables pendientes antes de enviar.');
    if(!saveAndSend&&(!validated||saved===null||!same()))b.push('Guarde el borrador con los datos verificados.');
+   if(saveAndSend&&!isPrestaciones&&!manual&&!form.elements.iniciales.value.trim())b.push('Ingrese las iniciales de control.');
    if(saveAndSend&&isPrestaciones){try{const d=JSON.parse(input.value);if(!d.initials||!d.initials.trim())b.push('Ingrese las iniciales de control.');if(!d.patronal||!d.patronal.trim()||d.patronal.includes('{{'))b.push('Ingrese y aplique el número patronal verificado.');}catch(e){b.push('El contenido del documento no es válido.');}}
    if((structured||payroll||manual||evaluation)&&!form.elements.referencia.value.trim())b.push('Ingrese la referencia de correspondencia.');
    if(structured&&(!medicionValida||stale||!form.elements.motivo.value.trim()||!form.elements.iniciales.value.trim()))b.push('Complete y verifique los datos laborales.');
@@ -680,7 +688,7 @@ include __DIR__.'/../../../header.php';
  }
  async function render(){
    invalidate();const ticket=seq;controller=new AbortController();status.textContent='Actualizando PDF…';
-   const data=new URLSearchParams({contenido:input.value,csrf_token:form.elements.csrf_token.value,referencia:form.elements.referencia.value,modalidad_editor:form.elements.modalidad_editor.value});if(structured){data.set('motivo',form.elements.motivo.value);data.set('iniciales',form.elements.iniciales.value);}
+   const data=new URLSearchParams({contenido:input.value,csrf_token:form.elements.csrf_token.value,referencia:form.elements.referencia.value,modalidad_editor:form.elements.modalidad_editor.value});if(structured){data.set('motivo',form.elements.motivo.value);}if(form.elements.iniciales)data.set('iniciales',form.elements.iniciales.value);
    try{
      const response=await fetch(endpoint,{method:'POST',body:data,credentials:'same-origin',cache:'no-store',signal:controller.signal});
      if(!response.ok||!(response.headers.get('content-type')||'').startsWith('application/pdf'))throw new Error(response.status===422?(await response.text()).slice(0,250):'PDF no disponible');
@@ -693,7 +701,7 @@ include __DIR__.'/../../../header.php';
  checked.addEventListener('change',sync);
  reviewer.addEventListener('change',sync);
  if(corte)corte.addEventListener('change',sync);
- for(const field of [form.elements.referencia,...(structured?[form.elements.motivo,form.elements.iniciales]:[input])])field.addEventListener('input',()=>{invalidate();timer=setTimeout(render,650);});
+ for(const field of [form.elements.referencia,...(structured?[form.elements.motivo,form.elements.iniciales]:[input,...(form.elements.iniciales?[form.elements.iniciales]:[])])])field.addEventListener('input',()=>{invalidate();timer=setTimeout(render,650);});
  document.getElementById('cert-refresh').addEventListener('click',render);
  form.addEventListener('submit',e=>{if(send&&e.submitter===send){if(requirements()){e.preventDefault();return;}if(saveAndSend&&!confirm('Se guardará la versión actual y se enviará al revisor seleccionado. ¿Continuar?'))e.preventDefault();}});
  window.addEventListener('pagehide',()=>{if(url)URL.revokeObjectURL(url);});
