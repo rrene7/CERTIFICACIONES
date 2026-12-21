@@ -146,11 +146,11 @@ CERTIFICA:
 
 Que {{nombre}}, con cédula No. {{cedula}}, funcionario(a) activo(a), cargo {{rango}}, posición No. {{posicion}}, labora desde {{fecha_inicio}}. Cuenta con {{tiempo_laborado}} de servicio.
 
-Tomó {{meses_tomados}} meses y {{dias_tomados}} días de vacaciones normales. Mantiene {{meses_pendientes}} meses y {{dias_pendientes}} días pendientes. Le queda por generar {{meses_generar}} meses.
+Tomó {{meses_tomados}} meses y {{dias_tomados}} días de vacaciones normales. Mantiene {{meses_pendientes}} meses y {{dias_pendientes}} días pendientes. Le queda por generar {{meses_generar}} meses y {{dias_generar}} días.
 
 Total pendiente: {{meses_total}} meses y {{dias_total_pendientes}} días, equivalente a {{dias_total}} días.
 
-Inicia vacaciones pendientes por jubilación el {{fecha_inicia_pend_jubi}}. Cumple treinta años de servicio el {{fecha_treinta}}.
+Se proyecta iniciar vacaciones pendientes por jubilación el {{fecha_inicia_pend_jubi}}. Cumple treinta años de servicio el {{fecha_treinta}}.
 
 Observación: Cálculo basado en registros de Recursos Humanos a la fecha de emisión.',
     ];
@@ -166,8 +166,8 @@ function cert_formato_inicial(string $tipo,?array $persona): ?string {
     foreach(['fecha_inicio','tiempo_laborado','tipo_servicios'] as $key)$data[$key]=$p[$key]??null;
     if(in_array($tipo,['Policía inactivo','MNJ inactivo','SIACAP'],true)){$data['desde']=$p['fechas_baja']['desde']??$p['fecha_inicio']??null;$data['hasta']=$p['fechas_baja']['hasta']??null;}
     if($tipo==='SIACAP'){$data['jubilado']=$p['siacap_jubilado']??null;}
-    if($tipo==='Vacaciones por jubilación enviadas'){
-        foreach(['meses_tomados','dias_tomados','fecha_enviado','meses_enviado','dias_enviados','dias_total','ogd','fecha_treinta'] as $key)$data[$key]=$p['vacaciones_campos'][$key]??null;
+    if(in_array($tipo,['Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true)){
+        foreach(['meses_tomados','dias_tomados','fecha_enviado','meses_enviado','dias_enviados','dias_total','ogd','fecha_treinta','meses_pendientes','dias_pendientes','meses_generar','dias_generar','meses_total','dias_total_pendientes','fecha_inicia_pend_jubi'] as $key)$data[$key]=$p['vacaciones_campos'][$key]??null;
     }
     // No completar hasta con la fecha de jubilación sin verificar la baja efectiva.
     foreach($data as $key=>$value)if(is_scalar($value)&&trim((string)$value)!=='')$t=str_replace('{{'.$key.'}}',(string)$value,$t);
