@@ -213,9 +213,10 @@ try {
     }else{unset($persona['fechas_baja'],$persona['fecha_inicio'],$persona['tiempo_laborado'],$persona['tipo_servicios']);}
     $r['persona']=$persona;
  }
- if($persona&&$canEdit&&$r['tipo_certificacion']==='Vacaciones por jubilación enviadas'){
+ if($persona&&$canEdit&&in_array($r['tipo_certificacion'],['Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true)){
     try{
-        $persona['vacaciones_campos']=cert_vacaciones_enviadas_fields(cert_rrhh_vacaciones($pdo,(int)$link['employee_id']));
+        $vacSource=cert_rrhh_vacaciones($pdo,(int)$link['employee_id']);
+        $persona['vacaciones_campos']=$r['tipo_certificacion']==='Vacaciones pendientes por jubilación'?cert_vacaciones_pendientes_fields($vacSource):cert_vacaciones_enviadas_fields($vacSource);
     }catch(Throwable $ex){
         error_log('Certificaciones vacaciones: '.get_class($ex).' '.$ex->getMessage());
     }
@@ -258,7 +259,7 @@ try {
     if(!$structured){
         $content=trim((string)($post['contenido']??''));
         if(str_starts_with($content,'[[REF:')||str_contains($content,'[[EDITOR:'))throw new DomainException('Use el campo de referencia de correspondencia.');
-        if($r['tipo_certificacion']==='Vacaciones por jubilación enviadas'){
+        if(in_array($r['tipo_certificacion'],['Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true)){
             $initials=trim((string)($post['iniciales']??''));
             if(mb_strlen($initials)>40||!preg_match('~^[\p{L}/ .-]*$~u',$initials))throw new DomainException('Revise las iniciales de control.');
             $content=trim(preg_replace('/^Iniciales de control:.*$/m','',$content));
@@ -346,7 +347,7 @@ try {
  if($_SERVER['REQUEST_METHOD']==='POST'&&$canEdit&&!$editAutomatic){
     if(!$canEdit||!csrf_verify($_POST['csrf_token']??'')){http_response_code(403);exit('Acceso denegado');}
     $body='';$action=(string)($_POST['accion']??'');$target=(int)($_POST['revisor']??0);$version=(int)($_POST['version']??0);
-    $saveAndSend=($prestaciones||$r['tipo_certificacion']==='Vacaciones por jubilación enviadas')&&$action==='guardar_enviar';$sending=$action==='enviar'||$saveAndSend;
+    $saveAndSend=($prestaciones||in_array($r['tipo_certificacion'],['Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true))&&$action==='guardar_enviar';$sending=$action==='enviar'||$saveAndSend;
     try{
       $body=$build($_POST);
       if(!$persona||!$snapshot)throw new DomainException('No se pudo verificar la identidad en RRHH2029.');
@@ -587,10 +588,10 @@ include __DIR__.'/../../../header.php';
 <button type="button" id="payroll-import" class="btn btn-sm btn-outline-secondary mb-2">Cargar filas</button>
 <label class="form-label small">Observaciones salariales</label><textarea data-payroll-field="observaciones" class="form-control form-control-sm" rows="3" maxlength="800"><?=el_e($payrollData['observaciones']??'')?></textarea>
 <small class="text-muted">Total salario, representación y planilla adicional se transcriben según el respaldo. Ingrese 0 cuando corresponda; no se rellenan montos ausentes.</small>
-<?php else:?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($error&&$canEdit?(string)($_POST['contenido']??''):($r['tipo_certificacion']==='Vacaciones por jubilación enviadas'?trim(preg_replace('/^Iniciales de control:.*$/m','',$savedContent??$initial??'')):($savedContent??$initial??'')))?></textarea><?php endif;?>
-<?php if($canEdit&&!$manual&&$r['tipo_certificacion']==='Vacaciones por jubilación enviadas'):?><label class="form-label small mt-2">Iniciales de control</label><input name="iniciales" class="form-control form-control-sm mb-2" maxlength="40" value="<?=el_e($_POST['iniciales']??$iniciales)?>" placeholder="Iniciales autorizadas"><?php endif;?>
+<?php else:?><label class="form-label small"><?= $r['tipo_certificacion']==='Copias Autenticadas'?'Descripción de documentos y contenido a autenticar':'Contenido de la certificación' ?></label><textarea name="contenido" class="form-control" rows="8" maxlength="3500" required <?=$canEdit?'':'readonly'?>><?=el_e($error&&$canEdit?(string)($_POST['contenido']??''):(in_array($r['tipo_certificacion'],['Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true)?trim(preg_replace('/^Iniciales de control:.*$/m','',$savedContent??$initial??'')):($savedContent??$initial??'')))?></textarea><?php endif;?>
+<?php if($canEdit&&!$manual&&in_array($r['tipo_certificacion'],['Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true)):?><label class="form-label small mt-2">Iniciales de control</label><input name="iniciales" class="form-control form-control-sm mb-2" maxlength="40" value="<?=el_e($_POST['iniciales']??$iniciales)?>" placeholder="Iniciales autorizadas"><?php endif;?>
 <?php if($canEdit):?><label class="form-label small mt-3">Revisor</label><select name="revisor" class="form-select form-select-sm"><option value="">Seleccione revisor</option><?php foreach($revisores as $rev):?><option value="<?=(int)$rev['employee_id']?>" <?=$revisorPreferido===(int)$rev['employee_id']?'selected':''?>><?=el_e($rev['nombre'])?> · <?=el_e($rev['posicion'])?></option><?php endforeach;?></select><?php endif;?>
-<?php if($canEdit):?><p id="cert-send-hint" class="small text-muted mt-2" role="status"></p><?php endif;?><div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$inactive&&!$medicionValida):?><small class="text-warning align-self-center">Pendiente de corroborar la baja y el tiempo de servicio.</small><?php endif;?><?php if($canEdit&&($draft||$prestaciones||$r['tipo_certificacion']==='Vacaciones por jubilación enviadas')):?><button id="cert-send" name="accion" value="<?=($prestaciones||$r['tipo_certificacion']==='Vacaciones por jubilación enviadas')?'guardar_enviar':'enviar'?>" class="btn btn-sm btn-primary" disabled><?=($prestaciones||$r['tipo_certificacion']==='Vacaciones por jubilación enviadas')?'Guardar y enviar a revisión':'Enviar a revisión'?></button><?php endif;?></div>
+<?php if($canEdit):?><p id="cert-send-hint" class="small text-muted mt-2" role="status"></p><?php endif;?><div class="d-flex flex-wrap justify-content-end gap-2 mt-3"><?php if($canEdit):?><button name="accion" value="guardar" class="btn btn-sm btn-outline-primary">Guardar borrador</button><?php endif;?><?php if($draft):?><a href="?id=<?=$id?>&amp;vista=1" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary">Vista previa</a><?php endif;?><?php if($canEdit&&$inactive&&!$medicionValida):?><small class="text-warning align-self-center">Pendiente de corroborar la baja y el tiempo de servicio.</small><?php endif;?><?php if($canEdit&&($draft||$prestaciones||in_array($r['tipo_certificacion'],['Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true))):?><button id="cert-send" name="accion" value="<?=($prestaciones||in_array($r['tipo_certificacion'],['Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true))?'guardar_enviar':'enviar'?>" class="btn btn-sm btn-primary" disabled><?=($prestaciones||in_array($r['tipo_certificacion'],['Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true))?'Guardar y enviar a revisión':'Enviar a revisión'?></button><?php endif;?></div>
 </form><?php endif;?>
 <hr><details <?=$canEdit&&($history[0]['accion']??'')==='corregir'?'open':''?>><summary class="small fw-semibold">Historial de la solicitud</summary>
 <?php $actions=['prueba_pin_correcta'=>'Prueba de PIN correcta (sin emisión)','prueba_pin_fallida'=>'Prueba de PIN rechazada','devolver_firma'=>'Devuelto al revisor por firmante','corregir'=>'Devuelto al analista','remitir_firma'=>'Aprobado y enviado a firma','guardar_borrador'=>'Borrador guardado','elaborar'=>'Enviado a revisión'];foreach($history as $h):?><div class="small border-bottom py-2"><strong><?=el_e($actions[$h['accion']]??$h['accion'])?></strong><div><?=el_e($actorNames[(int)$h['actor_id']]??('Funcionario #'.$h['actor_id']))?> · <?=el_e($h['fecha'])?></div><?php if(trim($h['observacion'])!==''):?><div style="white-space:pre-wrap"><?=el_e($h['observacion'])?></div><?php endif;?></div><?php endforeach;?></details></div></div></div></div></div>
@@ -649,7 +650,7 @@ include __DIR__.'/../../../header.php';
  const manual=<?= $manual?'true':'false' ?>;
  const evaluation=<?= $evaluation?'true':'false' ?>;
  const evalSaved=<?=json_encode($evalSaved,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
- const saveAndSend=<?= ($prestaciones||$r['tipo_certificacion']==='Vacaciones por jubilación enviadas')?'true':'false' ?>;
+ const saveAndSend=<?= ($prestaciones||in_array($r['tipo_certificacion'],['Vacaciones por jubilación enviadas','Vacaciones pendientes por jubilación'],true))?'true':'false' ?>;
  const isPrestaciones=<?= $prestaciones?'true':'false' ?>;
  const manualSaved=<?=json_encode($manualSaved,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE)?>;
  const stale=<?= $stale?'true':'false' ?>;
