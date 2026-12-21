@@ -54,14 +54,14 @@ function cert_eval_body(array $person,string $type,string $raw,bool $preview=fal
     if(!$preview&&($name===''||$rank===''))throw new DomainException('Identidad o rango pendiente.');
     $yr=implode(', ',array_filter(array_column($out['rows'],0),static fn($v)=>$v!==''));
     $source=$manual?'los registros y respaldos oficiales verificados por el área de Evaluación':'los registros obtenidos de la base de datos del Sistema de Recursos Humanos';
-    foreach(['introduccion','cierre','fundamento','observacion'] as $k){
+    foreach(['introduccion','cierre','fundamento','observacion','parrafo_completo','saludo','destinatario'] as $k){
         $v=$d[$k]??'';if(!is_string($v)||mb_strlen($v)>600||preg_match('/[{}\[\]\x00-\x1f]/u',$v))throw new DomainException('Revise el texto de '.$k.'.');
         $out[$k]=trim($v);
     }
     $intro=$out['introduccion']?:'Me dirijo a usted con la finalidad de saludarle y comunicarle que';
     $closing=$out['cierre']?:'Agradeciendo de antemano su gentil atención, se suscribe de usted.';
     $json=json_encode($out,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
-    return ($rank.' '.$name)."\n".($out['destino']?:'{{destino}}')."\nE. S. M.\n\n".($rank.' '.trim((string)($person['apellido']??$name))).":\n\n".$intro.", de acuerdo con ".$source.", las evaluaciones anuales de desempeño, servicio y conducta de los años ".($yr?:'{{años}}')." solicitados son las siguientes:\n\n[[EVALUACION:".$json."]]\n\n".($active?($out['observacion']?:'Observación: La evaluación de conducta permanece sujeta a revisión en el sistema desde el 1 de enero hasta el 31 de diciembre de cada año.')."\n\n":'') .($out['fundamento']?:'Según el artículo 30 del Decreto Ejecutivo N.º 16 de 31 de julio de 2025, la Dirección de Recursos Humanos gestiona y digitaliza anualmente las calificaciones de los aspirantes a ascenso, quienes deben verificar su registro en el sistema.')."\n\n".$closing."\n\nAtentamente,\n\nFirmante institucional pendiente de asignación.\n\nIniciales de control: ".($out['iniciales']?:'{{iniciales}}');
+    return ($out['destinatario']?:$rank.' '.$name)."\n".($out['destino']?:'{{destino}}')."\nE. S. M.\n\n".($out['saludo']?:$rank.' '.trim((string)($person['apellido']??$name)).':')."\n\n".($out['parrafo_completo']?:$intro.", de acuerdo con ".$source.", las evaluaciones anuales de desempeño, servicio y conducta de los años ".($yr?:'{{años}}')." solicitados son las siguientes:")."\n\n[[EVALUACION:".$json."]]\n\n".($active?($out['observacion']?:'Observación: La evaluación de conducta permanece sujeta a revisión en el sistema desde el 1 de enero hasta el 31 de diciembre de cada año.')."\n\n":'') .($out['fundamento']?:'Según el artículo 30 del Decreto Ejecutivo N.º 16 de 31 de julio de 2025, la Dirección de Recursos Humanos gestiona y digitaliza anualmente las calificaciones de los aspirantes a ascenso, quienes deben verificar su registro en el sistema.')."\n\n".$closing."\n\nAtentamente,\n\nFirmante institucional pendiente de asignación.\n\nIniciales de control: ".($out['iniciales']?:'{{iniciales}}');
 }
 function cert_eval_pdf_table($p,array $rows): void {
     $w=[35,53,53,54];$p->SetFont('Arial','B',10);$p->SetFillColor(24,59,96);$p->SetTextColor(255,255,255);$p->SetDrawColor(160,174,190);
