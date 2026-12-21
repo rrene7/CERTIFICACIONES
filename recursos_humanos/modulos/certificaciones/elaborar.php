@@ -550,6 +550,12 @@ include __DIR__.'/../../../header.php';
 <?php foreach(['destino'=>'Dirección o destino del oficio','respaldo'=>'Referencia del respaldo oficial (si transcribe o modifica puntajes)','iniciales'=>'Iniciales de control'] as $k=>$label):?>
 <label class="form-label small"><?=el_e($label)?></label><input class="form-control form-control-sm mb-2" data-eval-field="<?=el_e($k)?>" maxlength="<?=$k==='iniciales'?40:($k==='destino'?130:180)?>" value="<?=el_e($evalData[$k]??'')?>">
 <?php endforeach;?>
+<div id="eval-text-editor" class="border rounded p-2 mb-3" hidden>
+<label class="form-label small">Introducción (antes de la fuente y los años automáticos)</label>
+<textarea class="form-control form-control-sm mb-2" data-eval-field="introduccion" maxlength="600" rows="3"><?=el_e($evalData['introduccion']??'')?></textarea>
+<label class="form-label small">Párrafo de cierre</label>
+<textarea class="form-control form-control-sm" data-eval-field="cierre" maxlength="600" rows="3"><?=el_e($evalData['cierre']??'')?></textarea>
+<small class="text-muted">Deje vacío para usar el texto institucional. Los puntajes, fundamento legal y firma se conservan.</small></div>
 <div class="table-responsive"><table class="table table-sm"><thead><tr><th>Año</th><th>Desempeño</th><th>Servicio</th><th>Conducta</th><th></th></tr></thead><tbody id="eval-rows"></tbody></table></div>
 <button type="button" id="eval-add" class="btn btn-sm btn-outline-primary">Agregar año</button> <button type="button" id="eval-latest" class="btn btn-sm btn-outline-primary">Últimos cinco años</button>
 <p class="small text-muted mt-2">No se sustituyen datos ausentes por cero. Verifique estado laboral y respaldo antes de guardar.</p>
@@ -858,12 +864,13 @@ include __DIR__.'/../../../header.php';
  }
  if(evaluation){
    const tbody=document.getElementById('eval-rows'),fields=[...form.querySelectorAll('[data-eval-field]')];
-   document.getElementById('eval-edit').onclick=()=>{fields[0].scrollIntoView({behavior:'smooth',block:'center'});fields[0].focus({preventScroll:true});};
+   document.getElementById('eval-edit').onclick=()=>{const panel=document.getElementById('eval-text-editor');panel.hidden=!panel.hidden;if(!panel.hidden){panel.scrollIntoView({behavior:'smooth',block:'center'});panel.querySelector('textarea').focus({preventScroll:true});}};
    const unresolved=new Set(<?=json_encode($persona['evaluacion_fuente']['unresolved']??[],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>.map(String));
    const known=new Map(<?=json_encode($persona['evaluacion_fuente']['rows']??[],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>.map(r=>[r[0],r]));
    function collect(){
       const o={};for(const k of ['destino','respaldo','iniciales'])o[k]=fields.find(f=>f.dataset.evalField===k).value.trim();
       o.rows=[...tbody.rows].map(tr=>[...tr.querySelectorAll('input,select')].map((el,i)=>{const v=el.value.trim();return i&&/^(?:0|[1-9]\d{0,2})(?:\.\d{1,4})?$/.test(v)?String(Number(v)):v;}));
+      for(const k of ['introduccion','cierre'])o[k]=fields.find(f=>f.dataset.evalField===k).value.trim();
       input.value=JSON.stringify(o);
    }
    function changed(){collect();checked.checked=false;input.dispatchEvent(new Event('input'));}
