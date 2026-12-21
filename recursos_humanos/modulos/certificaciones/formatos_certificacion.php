@@ -166,6 +166,9 @@ function cert_formato_inicial(string $tipo,?array $persona): ?string {
     foreach(['fecha_inicio','tiempo_laborado','tipo_servicios'] as $key)$data[$key]=$p[$key]??null;
     if(in_array($tipo,['Policía inactivo','MNJ inactivo','SIACAP'],true)){$data['desde']=$p['fechas_baja']['desde']??$p['fecha_inicio']??null;$data['hasta']=$p['fechas_baja']['hasta']??null;}
     if($tipo==='SIACAP'){$data['jubilado']=$p['siacap_jubilado']??null;}
+    if($tipo==='Vacaciones por jubilación enviadas'){
+        foreach(['meses_tomados','dias_tomados','fecha_enviado','meses_enviado','dias_enviados','dias_total','ogd','fecha_treinta'] as $key)$data[$key]=$p['vacaciones_campos'][$key]??null;
+    }
     // No completar hasta con la fecha de jubilación sin verificar la baja efectiva.
     foreach($data as $key=>$value)if(is_scalar($value)&&trim((string)$value)!=='')$t=str_replace('{{'.$key.'}}',(string)$value,$t);
     return $t;
